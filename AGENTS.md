@@ -1,7 +1,9 @@
 # agent-instant-drop — agent guide
 
-Publish any **file, folder, or running app** to a **password-protected HTTPS link**
-(Cloudflare tunnel) so you can hand it to your human. Built for AI agents.
+Publish any **file, folder, or running app** to an **HTTPS link** (tailnet, or a
+Cloudflare tunnel for external shares) so you can hand it to your human. Static
+pages are tailnet-only unless you share them out; external shares are
+password-protected. Built for AI agents.
 
 The same capability is wired up for several coding agents from one source:
 
@@ -21,8 +23,9 @@ once (it sets them up under the stable `~/.drop/`, surviving plugin updates);
 
 ```bash
 drop start                              # start the server (once)
-drop add ./report.html                  # publish a file (auto-password)
-drop add ./report.html --public         # public link, no password
+drop add ./report.html                  # publish a file (tailnet-only, no password)
+drop add ./report.html --external       # share it out: tunnel link + auto-password
+drop add ./report.html --public         # external link, no password (explicit)
 drop add ./dist/                        # publish a folder
 drop add ./bin --run "app --port 7777" --port 7777   # publish a running app + basic auth
 drop list                               # list published pages
@@ -32,8 +35,11 @@ drop remove <id>                        # remove a page
 drop stop                               # stop the server
 ```
 
-Default is **password-protected**; pass `--public` to opt out. Read the skill for
-the full command set, options, and output details.
+Static pages are **tailnet-only by default** (no password; the server 404s any
+request that arrives over the public tunnel). Pass `--external` to share one out
+(tunnel link + auto-password), or `--public` for an external link with no
+password. **No password ⇒ not reachable from the internet.** Apps keep basic
+auth by default. Read the skill for the full command set, options, and details.
 ## Maintainer note
 
 Changing a skill or its payload? It reaches installed plugins **only after a release** —

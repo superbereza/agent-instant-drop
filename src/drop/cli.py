@@ -115,6 +115,31 @@ def _resolve_public_base(explicit: str | None = None) -> tuple[str, bool, str]:
     return (f"http://127.0.0.1:{port}", False, "loopback (no public URL set)")
 
 
+def _external_base_url() -> str | None:
+    """The public tunnel's base URL (for --external / --public shares), or None
+    if no tunnel is known. Unlike `_static_base_url`, this deliberately skips
+    the base_url file / tailnet address and reads the tunnel directly:
+    tunnel.json (drop start) → static.tunnel.log (systemd deployment)."""
+    base = _drop_base()
+    tunnel_json = base / "tunnel.json"
+    if tunnel_json.exists():
+        try:
+            url = json.loads(tunnel_json.read_text()).get("url", "").strip()
+            if url:
+                return url.rstrip("/")
+        except (OSError, json.JSONDecodeError):
+            pass
+    tunnel_log = base / "logs" / "static.tunnel.log"
+    if tunnel_log.exists():
+        try:
+            urls = _URL_PATTERN.findall(tunnel_log.read_text(errors="replace"))
+            if urls:
+                return urls[-1].rstrip("/")
+        except OSError:
+            pass
+    return None
+
+
 def _static_base_url(explicit: str | None = None) -> tuple[str, bool]:
     """(base_url, shareable) — thin wrapper over _resolve_public_base for callers
     that don't need the resolution source."""
@@ -129,8 +154,9 @@ Drop any file, app, or prototype to your human. Password-protected by default.
 
 Examples:
     drop start                                          # Start static server
-    drop add ./report.html                              # Publish (auto-password)
-    drop add ./report.html --public                     # Public link
+    drop add ./report.html                              # Publish tailnet-only (no password)
+    drop add ./report.html --external                   # Share out: tunnel link + auto-password
+    drop add ./report.html --public                     # Public, no password (served over the tunnel)
     drop add ./bin --run "..." --port N                 # App + auto basic auth
     drop list                                           # List from cwd
     drop remove abc123                                  # Remove
@@ -194,6 +220,9 @@ def cmd_add(args) -> int:
         return _err("cannot combine --password with --public")
     if args.public and args.auth is not None:
         return _err("cannot combine --auth with --public")
+    if getattr(args, "external", False) and is_app:
+        return _err("--external applies to static drops, not apps "
+                    "(apps use --auth/--public)")
     if args.auth is not None and args.password is not None:
         return _err("cannot combine --auth (apps) with --password (static)")
     if getattr(args, 'rewrite_host', False):
@@ -225,7 +254,9 @@ def cmd_add(args) -> int:
             base, _sh = _static_base_url(getattr(args, "base_url", None))
             suffix = f"/p/{pid}/{pg.name}/" if pg.name else f"/p/{pid}/"
             print(f"Already published (same source): {base}{suffix}")
-            lock = "" if pg.password_hash else "  (public)"
+            lock = ("" if pg.password_hash
+                    else "  (public)" if pg.is_public
+                    else "  (tailnet-only)")
             print(f"  Same path → same link, content served live.{lock}")
             print(f"  Rotate the password: 'drop update {pid[:8]} --password'. "
                   f"Fresh page: 'drop add --new'.")
@@ -258,16 +289,18 @@ def cmd_add(args) -> int:
             auth_creds_shown = (user, raw_pw)
     else:
         if args.public:
-            pass
+            pass  # no password; is_public → served over the tunnel too
         elif args.password is not None:
             raw_pw = (args.password if args.password is not True
                       else generate_password(config.STATIC_PASSWORD_LENGTH))
             plaintext_pw = raw_pw
             password_hash = hash_password(raw_pw)
-        else:
+        elif getattr(args, "external", False):
+            # Exposed over the public tunnel → protect with a password by default.
             raw_pw = generate_password(config.STATIC_PASSWORD_LENGTH)
             plaintext_pw = raw_pw
             password_hash = hash_password(raw_pw)
+        # else: default → no password → tailnet-only (server 404s the tunnel)
 
     page = storage.Page(
         page_id=page_id,
@@ -299,17 +332,35 @@ def cmd_add(args) -> int:
             print("  (public — no auth)")
         print(f"Run 'drop start {args.name or page_id}' to start the app")
     else:
-        base, shareable = _static_base_url(getattr(args, "base_url", None))
+        want_external = bool(getattr(args, "external", False) or args.public)
+        ext_missing = False
+        if getattr(args, "base_url", None):
+            base, shareable = _static_base_url(args.base_url)
+        elif want_external:
+            ext = _external_base_url()
+            if ext:
+                base, shareable = ext, True
+            else:
+                base, shareable = _static_base_url(None)
+                ext_missing = True
+        else:
+            base, shareable = _static_base_url(None)
         suffix = f"/p/{page_id}/{args.name}/" if args.name else f"/p/{page_id}/"
         url = f"{base}{suffix}"
         print(f"Published: {url}")
-        if not shareable:
+        if ext_missing:
+            print("  Note: no public tunnel is up yet — the link shown is the "
+                  "tailnet one. Start a tunnel ('drop tunnel') to share "
+                  "externally.", file=sys.stderr)
+        elif not shareable:
             print("  Note: this is the server's local address. Share via your "
                   "tunnel/tailnet URL, or pass --base-url.", file=sys.stderr)
         if plaintext_pw:
             print(f"Password: {plaintext_pw}")
         elif args.public:
-            print("  (public — no password)")
+            print("  (public — no password, reachable over the tunnel)")
+        else:
+            print("  (tailnet-only — no password; blocked on the public tunnel)")
 
     return 0
 
@@ -375,7 +426,9 @@ def cmd_list(args) -> int:
                 url = f"{base}/p/{pid}/{page.name}/"
             else:
                 url = f"{base}/p/{pid}/"
-            lock = "" if page.password_hash else " (public)"
+            lock = ("" if page.password_hash
+                    else " (public)" if page.is_public
+                    else " (tailnet-only)")
             print(f"{pid[:8]}    {url}{lock}")
         if page.description:
             print(f"  {page.description}")
@@ -793,7 +846,8 @@ def main() -> None:
     p_status = sub.add_parser("status", help="Show status")
     p_status.set_defaults(func=cmd_status)
 
-    p_add = sub.add_parser("add", help="Publish file/folder/app (password by default)")
+    p_add = sub.add_parser("add", help="Publish file/folder/app "
+                           "(static: tailnet-only by default; --external to share out)")
     p_add.add_argument("path")
     p_add.add_argument("--name", "-n")
     p_add.add_argument("--password", "-p", nargs="?", const=True, default=None)
@@ -804,7 +858,13 @@ def main() -> None:
                        help="Basic auth for apps. 'basic' auto-gens, "
                             "'basic:user:pass' explicit. Apps only.")
     p_add.add_argument("--public", action="store_true",
-                       help="Explicit opt-out from default auth.")
+                       help="Explicit opt-out from auth AND expose over the "
+                            "tunnel (served externally with no password).")
+    p_add.add_argument("--external", action="store_true",
+                       help="Static only: expose over the public tunnel "
+                            "(auto-password unless -p/--public), print the "
+                            "tunnel link. Default (no flag) = tailnet-only, no "
+                            "password.")
     p_add.add_argument("--rewrite-host", action="store_true",
                        help="Proxy rewrites http://localhost:<port> in text bodies.")
     p_add.add_argument("--allow-side-door", action="store_true",

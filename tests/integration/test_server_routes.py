@@ -229,3 +229,50 @@ def test_serve_blocks_env_file(client, drop_home, tmp_path):
     ))
     r = client.get("/p/envblock/.env")
     assert r.status_code in (403, 404)
+
+
+# --- Tailnet-only invariant (no-password pages are blocked over the tunnel) ---
+
+_TUNNEL_HDR = {"CF-Connecting-IP": "203.0.113.7", "CF-Ray": "abc-DFW"}
+
+
+def _mk_static(drop_home, tmp_path, pid, *, password_hash="", is_public=False):
+    src = tmp_path / f"{pid}.html"
+    src.write_text(f"<h1>{pid}</h1>")
+    storage.add_page(storage.Page(
+        page_id=pid, source=src, type="static",
+        password_hash=password_hash, is_public=is_public,
+    ))
+
+
+def test_tailnet_only_page_blocked_over_tunnel(client, drop_home, tmp_path):
+    # No password, not public → tailnet-only.
+    _mk_static(drop_home, tmp_path, "tnonly")
+    # Served fine over the tailnet (no CF-* headers).
+    assert client.get("/p/tnonly/").status_code == 200
+    # A request stamped by the Cloudflare tunnel gets a plain 404.
+    r = client.get("/p/tnonly/", headers=_TUNNEL_HDR)
+    assert r.status_code == 404
+
+
+def test_public_page_served_over_tunnel(client, drop_home, tmp_path):
+    # --public → no password but explicitly reachable externally.
+    _mk_static(drop_home, tmp_path, "pubpage", is_public=True)
+    r = client.get("/p/pubpage/", headers=_TUNNEL_HDR)
+    assert r.status_code == 200
+
+
+def test_password_page_reachable_over_tunnel_behind_login(client, drop_home, tmp_path):
+    # A password page IS exposed externally — it just demands the password
+    # (401 login form), not a 404.
+    _mk_static(drop_home, tmp_path, "pwpage",
+               password_hash=auth.hash_password("pw"))
+    r = client.get("/p/pwpage/", headers=_TUNNEL_HDR)
+    assert r.status_code == 401
+
+
+def test_tunnel_cannot_login_to_tailnet_only_page(client, drop_home, tmp_path):
+    # Even a POST (login attempt) to a tailnet-only page over the tunnel 404s.
+    _mk_static(drop_home, tmp_path, "tnpost")
+    r = client.post("/p/tnpost/", data={"password": "x"}, headers=_TUNNEL_HDR)
+    assert r.status_code == 404

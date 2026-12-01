@@ -42,6 +42,30 @@ def _client_ip() -> str:
     return request.remote_addr or "0.0.0.0"
 
 
+def _request_is_external() -> bool:
+    """True if this request arrived over the public Cloudflare tunnel (vs the
+    tailnet).
+
+    The static server sits behind two reverse proxies on loopback —
+    `tailscale serve` (trusted tailnet) and `cloudflared` (the public internet
+    tunnel) — and both arrive as 127.0.0.1, so remote_addr cannot tell them
+    apart. cloudflared stamps CF-Connecting-IP / CF-Ray on every origin request
+    and the client cannot strip them, so their PRESENCE is a sound,
+    un-bypassable "came from the public tunnel" signal: a real tunnel request
+    can never be missing them (so a no-password page can never leak to the
+    internet), while a tailnet client could at most spoof them to lock itself
+    out (harmless). If you add another public ingress that does not set CF-*,
+    extend this check."""
+    return bool(request.headers.get("CF-Ray")
+                or request.headers.get("CF-Connecting-IP"))
+
+
+def _is_tailnet_only(page) -> bool:
+    """A page with no password and not explicitly --public is served only over
+    the tailnet; it must never be handed out over the public tunnel."""
+    return not page.password_hash and not page.is_public
+
+
 def _rate_ok(ip: str, page_key: str) -> bool:
     """True if this attempt is within both the global and per-IP limits."""
     if not _global_limiter.check_and_record("*", page_key):
@@ -167,6 +191,12 @@ def serve_page(page_id: str, filepath: str):
     if page is None or page.type != "static":
         abort(404)
 
+    # Tailnet-only invariant: a no-password, non-public page is confined to the
+    # tailnet. A request arriving over the public tunnel gets a plain 404 — we
+    # don't even reveal the page exists.
+    if _request_is_external() and _is_tailnet_only(page):
+        abort(404)
+
     # Slug in URL: /p/<id>/<name>/file → strip the leading <name>/
     if page.name and filepath.startswith(page.name + "/"):
         filepath = filepath[len(page.name) + 1:]
@@ -210,6 +240,11 @@ def serve_page(page_id: str, filepath: str):
 def auth_page(page_id: str, filepath: str):
     page = storage.get_page(page_id)
     if page is None or page.type != "static":
+        abort(404)
+
+    # Same tailnet-only gate as the GET path (a tailnet-only page has no
+    # password form, but never accept a login attempt for it over the tunnel).
+    if _request_is_external() and _is_tailnet_only(page):
         abort(404)
 
     if not _rate_ok(_client_ip(), page_id):

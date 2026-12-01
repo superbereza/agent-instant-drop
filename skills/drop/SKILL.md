@@ -5,7 +5,14 @@ description: Drop files, apps, or prototypes to your human via drop CLI
 
 # Agent Instant Drop
 
-Drop any file, app, or prototype to your human. **Password-protected by default.** Use `--public` to opt out.
+Drop any file, app, or prototype to your human.
+
+**Static pages are tailnet-only by default** (no password, served only over your
+tailnet; a request arriving over the public Cloudflare tunnel gets a 404). To
+share one **externally**, pass `--external` — it exposes the page over the
+tunnel and protects it with an auto-password. `--public` = served externally
+with **no** password (explicit opt-out). The server enforces this: **no password
+⇒ not reachable from the internet.** (Apps are unchanged: basic auth by default.)
 
 > **Invoking `drop`:** call `drop` directly. It builds its own venv on first run, so there's no separate setup step.
 
@@ -15,15 +22,20 @@ Drop any file, app, or prototype to your human. **Password-protected by default.
 # Start the static server (once)
 drop start
 
-# Publish a static page — auto-generated password
+# Publish a static page — tailnet-only, no password (default)
 drop add ./report.html --desc "Weekly report"
-# → http://192.168.1.50:8080/p/abc.../
+# → https://<host>.ts.net:9443/p/abc.../
+# →   (tailnet-only — no password; blocked on the public tunnel)
+
+# Share it externally — tunnel link + auto-password
+drop add ./report.html --external
+# → https://<random>.trycloudflare.com/p/abc.../
 # → Password: xK9mP2qLx
 
-# Explicit public page
+# Explicit public page (external, NO password)
 drop add ./public.html --public
 
-# Custom password
+# Custom password (also makes it reachable externally, behind that password)
 drop add ./secret.html --password mysecret
 
 # Register an app — basic auth is added automatically
@@ -61,8 +73,9 @@ drop stop api
 | `drop start <name> --auth-insecure` | Allow cleartext basic auth (skip tunnel requirement) |
 | `drop stop` / `drop stop <name>` | Stop server / app |
 | `drop status` | Health/URL overview: server state, the **resolved public URL** to share (+ its source), tailnet URL, cloudflare tunnel + **liveness probe**, page count |
-| `drop add <path>` | Publish (password-protected by default) |
-| `drop add <path> --public` | Publish without password |
+| `drop add <path>` | Publish static page tailnet-only (no password; 404 over the tunnel) |
+| `drop add <path> --external` | Expose over the tunnel + auto-password; prints the tunnel link |
+| `drop add <path> --public` | Served externally with **no** password (explicit) |
 | `drop add <path> --run "cmd" --port N` | Register an app |
 | `drop list` / `drop list -a` | List pages from cwd / all pages |
 | `drop logs <name> [--proxy|--tunnel] [-f]` | Tail a per-page log |
@@ -81,8 +94,9 @@ drop stop api
 
 - `--name <slug>` / `-n <slug>` — short slug used in URLs and as a stable handle
 - `--desc <text>` / `-d <text>` — description for `drop list`
-- `--password [PASS]` / `-p [PASS]` — static-page password. Default: auto-generated.
-- `--public` — opt out of default auth. Apps and pages.
+- `--password [PASS]` / `-p [PASS]` — static-page password (also makes the page reachable externally, behind it). Default when omitted: no password for a plain `add`, auto-generated for `--external`.
+- `--external` — static only: expose the page over the public tunnel and print the tunnel link; auto-passwords it unless `-p`/`--public` says otherwise. Without this flag a static page is tailnet-only.
+- `--public` — serve with no auth AND expose externally (public, no password). Apps and pages.
 - `--run <cmd>` / `-r <cmd>` — command to spawn (makes the entry an app)
 - `--port <N>` — app port (required with `--run`)
 - `--auth basic[:user:pass]` — explicit basic auth for apps (default: auto-gen `drop:<12char>`)
@@ -100,6 +114,8 @@ drop stop api
 ## Auth model
 
 **Static pages** use a cookie-form login. Submit password → cookie set (15 min, httponly) → content served. Auto-generated passwords are 10 chars. Rate limit: 5 attempts/min per source IP, plus a global cap of 30/min per page (the source IP is the real TCP peer, never a client-supplied `X-Forwarded-For`).
+
+**Tailnet-only gate.** A page with no password and no `--public` is served only over the tailnet. The server tells the paths apart by the `CF-Connecting-IP`/`CF-Ray` headers that cloudflared stamps on every tunnel request (the client can't strip them), so a tunnel request to such a page gets a plain 404 — it can't leak to the internet. Give it a password (or `--external`/`--public`) to make it reachable from outside. This assumes cloudflared is the only public ingress; a different external proxy that doesn't set `CF-*` would need the check extended (`_request_is_external` in `server.py`).
 
 **Dashboard (`/`)** does not list your pages unless you set a dashboard password with `drop index-password`. Without one, `/` refuses to enumerate; with one, it prompts for that password (same cookie-form login) before showing the listing.
 

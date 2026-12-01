@@ -45,15 +45,35 @@ def test_list_no_pages(drop_home):
     assert p.returncode == 0
 
 
-# add — static page (auto-password default)
+# add — static page (tailnet-only, no password by default)
 
 @pytest.mark.e2e
-def test_add_static_auto_password(drop_home, tmp_path):
+def test_add_static_default_is_tailnet_only_no_password(drop_home, tmp_path):
     f = tmp_path / "report.html"
     f.write_text("<h1>x</h1>")
     p = _drop("add", str(f), drop_home=drop_home)
     assert "Published:" in p.stdout
+    assert "Password:" not in p.stdout
+    assert "tailnet-only" in p.stdout
+
+
+@pytest.mark.e2e
+def test_add_static_external_gets_password(drop_home, tmp_path):
+    f = tmp_path / "report.html"
+    f.write_text("<h1>x</h1>")
+    p = _drop("add", str(f), "--external", drop_home=drop_home)
+    assert "Published:" in p.stdout
     assert "Password:" in p.stdout
+
+
+@pytest.mark.e2e
+def test_add_external_rejected_for_apps(drop_home, tmp_path):
+    f = tmp_path / "app.py"
+    f.write_text("x")
+    p = _drop("add", str(f), "--run", "python app.py", "--port", "7777",
+              "--external", drop_home=drop_home, expect_ok=False)
+    assert p.returncode != 0
+    assert "--external" in (p.stdout + p.stderr)
 
 
 @pytest.mark.e2e
