@@ -384,8 +384,12 @@ def serve_page(page_id: str, filepath: str):
     # Per-page back bar (default on): inject a '← drop' nav bar into HTML
     # documents so each page can navigate back to the dashboard. Toggle per page
     # with `drop add --no-back-bar` / `drop update <id> --no-back-bar`. HTML
-    # only; other content types stream as-is.
-    if getattr(page, "back_bar", True) and mime == "text/html":
+    # only; other content types stream as-is. Never injected over the public
+    # tunnel: externally the dashboard is 404, so the bar would be a dead link
+    # that also hints the private dashboard exists — a shared-out page stays
+    # clean.
+    if (getattr(page, "back_bar", True) and mime == "text/html"
+            and not _request_is_external()):
         try:
             markup = target.read_text(encoding="utf-8", errors="replace")
         except OSError:

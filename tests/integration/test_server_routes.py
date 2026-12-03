@@ -394,6 +394,21 @@ def test_back_bar_suppressed_per_page(client, drop_home, tmp_path):
     assert "<p>content</p>" in body
 
 
+def test_back_bar_not_injected_over_tunnel(client, drop_home, tmp_path):
+    # A page shared out (public) stays clean over the tunnel: no '← drop' bar,
+    # since the dashboard is 404 externally anyway.
+    src = tmp_path / "shared.html"
+    src.write_text("<html><body><p>content</p></body></html>")
+    storage.add_page(storage.Page(page_id="bbshared", source=src, type="static",
+                                  name="shared", is_public=True))
+    # tailnet: bar present
+    assert "← drop" in client.get("/p/bbshared/shared/").data.decode()
+    # tunnel: bar gone, content intact
+    body = client.get("/p/bbshared/shared/", headers=_TUNNEL_HDR).data.decode()
+    assert "← drop" not in body
+    assert "<p>content</p>" in body
+
+
 def test_back_bar_not_injected_into_non_html(client, drop_home, tmp_path):
     src = tmp_path / "data.json"
     src.write_text('{"a":1}')

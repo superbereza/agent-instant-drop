@@ -105,6 +105,9 @@ your tailnet); `--clear` returns to free tailnet enumeration.
   the dashboard. This is **per-page and ON by default**; turn it off for a page with
   `drop add … --no-back-bar` or `drop update <id> --no-back-bar` (and back on with
   `--back-bar`). It's injected into HTML only; other file types stream untouched.
+  **Never injected over the public tunnel** — a page you share out stays clean (the
+  dashboard is 404 externally, so the bar would be a dead link that hints the private
+  dashboard exists).
 
 > **Before you hand a link to your human:** the URL `drop add` prints is the *resolved
 > public base*. If it's a `127.0.0.1` loopback (drop couldn't determine a shareable
