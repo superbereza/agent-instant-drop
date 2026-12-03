@@ -53,18 +53,34 @@ def _enable_index(drop_home, password="idxpw") -> str:
     return h
 
 
-def test_index_disabled_without_password(client, drop_home, tmp_path):
+def test_index_enumerates_on_tailnet_without_password(client, drop_home, tmp_path):
     src = tmp_path / "report.html"
     src.write_text("<h1>x</h1>")
     storage.add_page(storage.Page(
         page_id="abc123longid", source=src, type="static",
         name="my-report", is_public=True,
     ))
+    # No index password, tailnet request (no CF-* headers) → enumerates freely.
     r = client.get("/")
-    # No index password → enumeration disabled, no page links leaked
     assert r.status_code == 200
-    assert b"<a href=\"/p/" not in r.data
-    assert b"disabled" in r.data.lower()
+    assert b"<a href=\"/p/abc123longid/" in r.data
+    assert b"my-report" in r.data
+
+
+def test_dashboard_404_over_tunnel(client, drop_home, tmp_path):
+    src = tmp_path / "report.html"
+    src.write_text("<h1>x</h1>")
+    storage.add_page(storage.Page(
+        page_id="tunnelidx", source=src, type="static",
+        name="my-report", is_public=True,
+    ))
+    # Over the public tunnel the dashboard is never exposed — plain 404,
+    # regardless of whether an index password is set.
+    r = client.get("/", headers=_TUNNEL_HDR)
+    assert r.status_code == 404
+    _enable_index(drop_home)
+    r2 = client.get("/", headers=_TUNNEL_HDR)
+    assert r2.status_code == 404
 
 
 def test_index_requires_password_when_set(client, drop_home, tmp_path):
@@ -303,13 +319,56 @@ def test_gallery_list_view(client, drop_home, tmp_path):
     assert "<ul>" in body and "/p/galp2/" in body
 
 
-def test_gallery_still_needs_index_password(client, drop_home, tmp_path):
-    # Gallery on but no index password → must NOT enumerate.
-    _mk_static(drop_home, tmp_path, "galsekret", is_public=True)
+def test_gallery_enumerates_on_tailnet_without_password(client, drop_home, tmp_path):
+    # Gallery on, no index password, tailnet → enumerates (previews) freely.
+    _mk_static(drop_home, tmp_path, "galtn", is_public=True)
     _enable_gallery(drop_home)
-    r = client.get("/")
-    assert "galsekret" not in r.data.decode()
-    assert b"index-password" in r.data
+    body = client.get("/").data.decode()
+    assert "<iframe" in body
+    assert "/p/galtn/" in body
+
+
+def test_gallery_404_over_tunnel(client, drop_home, tmp_path):
+    # The gallery is still a tailnet-only surface — 404 over the tunnel.
+    _mk_static(drop_home, tmp_path, "galext", is_public=True)
+    _enable_gallery(drop_home)
+    r = client.get("/", headers=_TUNNEL_HDR)
+    assert r.status_code == 404
+
+
+# ---- Secret dashboard path (drop index-path) ----
+
+def _set_index_path(drop_home, segment):
+    (Path(drop_home) / "index_path").write_text(segment + "\n")
+
+
+def test_secret_path_moves_dashboard(client, drop_home, tmp_path):
+    _mk_static(drop_home, tmp_path, "secretp", is_public=True)
+    _set_index_path(drop_home, "dash-xyz")
+    # / is gone
+    assert client.get("/").status_code == 404
+    # dashboard lives at the secret path, enumerates on tailnet
+    r = client.get("/dash-xyz/")
+    assert r.status_code == 200
+    assert "/p/secretp/" in r.data.decode()
+
+
+def test_secret_path_wrong_token_404(client, drop_home, tmp_path):
+    _mk_static(drop_home, tmp_path, "secretp2", is_public=True)
+    _set_index_path(drop_home, "dash-xyz")
+    assert client.get("/wrong-token/").status_code == 404
+
+
+def test_back_bar_points_to_secret_path(client, drop_home, tmp_path):
+    _set_index_path(drop_home, "dash-xyz")
+    src = tmp_path / "pg.html"
+    src.write_text("<html><body><p>c</p></body></html>")
+    storage.add_page(storage.Page(page_id="bbsecret", source=src, type="static",
+                                  name="pg", is_public=True))
+    body = client.get("/p/bbsecret/pg/").data.decode()
+    assert "← drop" in body
+    assert 'href="/dash-xyz/"' in body
+    assert 'href="/"' not in body
 
 
 def test_back_bar_injected_by_default(client, drop_home, tmp_path):

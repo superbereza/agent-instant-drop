@@ -103,6 +103,33 @@ def _gallery_enabled() -> bool:
     return _gallery_flag_file().exists()
 
 
+def _index_path_file() -> Path:
+    base = Path(os.environ.get("DROP_HOME") or Path.home() / ".drop")
+    return base / "index_path"
+
+
+def _index_segment() -> str:
+    """Optional secret path segment for the dashboard (DROP_INDEX_PATH env or
+    ~/.drop/index_path). When set, the dashboard is served ONLY at /<segment>/
+    and `/` returns 404 — an obscurity layer on top of the tailnet gate. Empty
+    (the default) keeps the dashboard at `/`."""
+    seg = os.environ.get("DROP_INDEX_PATH", "").strip().strip("/")
+    if seg:
+        return seg
+    f = _index_path_file()
+    if f.exists():
+        try:
+            return f.read_text().strip().strip("/")
+        except OSError:
+            return ""
+    return ""
+
+
+def _dashboard_url() -> str:
+    seg = _index_segment()
+    return f"/{seg}/" if seg else "/"
+
+
 # ---- Index ----
 
 _INDEX_TEMPLATE = """\
@@ -195,38 +222,60 @@ def _render_gallery(pages, view: str) -> str:
     return _GALLERY_TEMPLATE.format(toggle=toggle, body=body)
 
 
-_BACK_BAR = (
-    '<div style="position:fixed;top:0;left:0;right:0;z-index:2147483647;'
-    'background:#0366d6;color:#fff;font:14px/1.4 system-ui;padding:6px 12px;'
-    'box-shadow:0 1px 4px rgba(0,0,0,.3)">'
-    '<a href="/" style="color:#fff;text-decoration:none">← drop</a></div>'
-)
+def _back_bar() -> str:
+    """The fixed '← drop' bar, linking back to the dashboard at its current
+    location (`/` or the configured secret path)."""
+    return (
+        '<div style="position:fixed;top:0;left:0;right:0;z-index:2147483647;'
+        'background:#0366d6;color:#fff;font:14px/1.4 system-ui;padding:6px 12px;'
+        'box-shadow:0 1px 4px rgba(0,0,0,.3)">'
+        f'<a href="{html.escape(_dashboard_url())}" style="color:#fff;'
+        'text-decoration:none">← drop</a></div>'
+    )
 
 
 def _inject_back_bar(markup: str) -> str:
     """Insert the '← drop' bar just after <body> (else prepend). Only used for
     HTML documents when the gallery flag is on."""
     import re
+    bar = _back_bar()
     m = re.search(r"<body[^>]*>", markup, re.IGNORECASE)
-    return markup[:m.end()] + _BACK_BAR + markup[m.end():] if m else _BACK_BAR + markup
+    return markup[:m.end()] + bar + markup[m.end():] if m else bar + markup
 
 
-@app.route("/")
-def index():
+def _dashboard_response():
+    """Render (or gate) the dashboard. Shared by `/` and the optional secret
+    path.
+
+    Gate model:
+      - Over the public tunnel the dashboard is never exposed → 404. (It lists
+        every page's name/description, so it stays a tailnet-only surface; the
+        secret-path alias is a pure-obscurity extra on top, not the gate.)
+      - On the tailnet: if an index password is set it is required (cookie
+        login) — the case where someone else has been let into the tailnet;
+        with no password the dashboard enumerates freely (your own tailnet).
+    """
+    if _request_is_external():
+        abort(404)
+
     index_hash = _read_index_hash()
-    if not index_hash:
-        # No dashboard password configured → never enumerate published pages.
-        # (Enumeration leaked every page's name + description to anyone with the
-        # server URL.) Set one with `drop index-password` to enable the listing.
-        # The gallery enumerates even more (visual previews), so it stays behind
-        # this same gate.
-        resp = make_response(_INDEX_TEMPLATE.format(
-            listing="<p>Index disabled. Run <code>drop index-password</code> "
-                    "to enable the dashboard.</p>"), 200)
-        resp.headers["Cache-Control"] = "no-store"
+
+    if request.method == "POST":
+        if not index_hash:
+            abort(404)
+        if not _rate_ok(_client_ip(), "__index__"):
+            return make_response(_login_form("Too many attempts; try again in a minute."), 429)
+        if not verify_password(request.form.get("password", ""), index_hash):
+            resp = make_response(_login_form("Invalid password"), 401)
+            resp.headers["Cache-Control"] = "no-store"
+            return resp
+        resp = make_response("", 303)
+        resp.headers["Location"] = request.path
+        resp.set_cookie("drop_index_auth", index_hash, max_age=15 * 60,
+                        httponly=True, samesite="Lax")
         return resp
 
-    if request.cookies.get("drop_index_auth") != index_hash:
+    if index_hash and request.cookies.get("drop_index_auth") != index_hash:
         resp = make_response(_login_form(), 401)
         resp.headers["Cache-Control"] = "no-store"
         return resp
@@ -242,22 +291,20 @@ def index():
     return resp
 
 
-@app.route("/", methods=["POST"])
-def auth_index():
-    index_hash = _read_index_hash()
-    if not index_hash:
+@app.route("/", methods=["GET", "POST"])
+def index():
+    # A configured secret path moves the dashboard off `/` entirely.
+    if _index_segment():
         abort(404)
-    if not _rate_ok(_client_ip(), "__index__"):
-        return make_response(_login_form("Too many attempts; try again in a minute."), 429)
-    if not verify_password(request.form.get("password", ""), index_hash):
-        resp = make_response(_login_form("Invalid password"), 401)
-        resp.headers["Cache-Control"] = "no-store"
-        return resp
-    resp = make_response("", 303)
-    resp.headers["Location"] = "/"
-    resp.set_cookie("drop_index_auth", index_hash, max_age=15 * 60,
-                    httponly=True, samesite="Lax")
-    return resp
+    return _dashboard_response()
+
+
+@app.route("/<idx_token>/", methods=["GET", "POST"])
+def index_secret(idx_token: str):
+    seg = _index_segment()
+    if not seg or idx_token != seg:
+        abort(404)
+    return _dashboard_response()
 
 
 # ---- Page serving ----

@@ -29,7 +29,8 @@ drop add ./report.html --public         # external link, no password (explicit)
 drop add ./dist/                        # publish a folder
 drop add ./bin --run "app --port 7777" --port 7777   # publish a running app + basic auth
 drop list                               # list published pages
-drop gallery on                         # / becomes a preview grid of all links (list/preview toggle)
+drop gallery on                         # dashboard becomes a preview grid of all links (list/preview toggle)
+drop index-path --random                # move the dashboard off / to a secret path (/ → 404)
 drop logs <name>                        # tail an app's log
 drop stop <name>                        # stop one running app
 drop remove <id>                        # remove a page

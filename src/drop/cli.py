@@ -442,8 +442,11 @@ def cmd_list(args) -> int:
 def cmd_index_password(args) -> int:
     """Set (or clear) the dashboard/index password.
 
-    The server's `/` index lists every published page. It stays disabled until
-    an index password is set here; without one, `/` refuses to enumerate.
+    The dashboard lists every published page. Over the public tunnel it is
+    always 404 (tailnet-only surface). On the tailnet it enumerates freely with
+    NO password by default; set one here only when you want the listing gated
+    even on the tailnet (e.g. you let someone else into it). Clearing it returns
+    to free tailnet enumeration.
     """
     base = _drop_base()
     base.mkdir(parents=True, exist_ok=True)
@@ -451,12 +454,43 @@ def cmd_index_password(args) -> int:
     if args.clear:
         if hash_file.exists():
             hash_file.unlink()
-        print("Index password cleared — the dashboard listing is now disabled.")
+        print("Index password cleared — the dashboard enumerates freely on the "
+              "tailnet again (still 404 over the tunnel).")
         return 0
     raw_pw = args.password or generate_password(config.STATIC_PASSWORD_LENGTH)
     hash_file.write_text(hash_password(raw_pw))
     print(f"Index password set: {raw_pw}")
-    print("The dashboard at / now requires this password.")
+    print("The dashboard now requires this password, even on the tailnet.")
+    return 0
+
+
+def cmd_index_path(args) -> int:
+    """Set / show / clear the secret dashboard path.
+
+    When set, the dashboard is served ONLY at /<segment>/ and `/` returns 404 —
+    a pure-obscurity layer on top of the tailnet gate. `--clear` moves it back
+    to `/`; `--random` generates a segment; no args prints the current state.
+    """
+    base = _drop_base()
+    base.mkdir(parents=True, exist_ok=True)
+    f = base / "index_path"
+    if getattr(args, "clear", False):
+        f.unlink(missing_ok=True)
+        print("Secret path cleared — the dashboard is back at /.")
+        return 0
+    seg = getattr(args, "segment", None)
+    if getattr(args, "random", False):
+        seg = "dash-" + generate_password(10).lower()
+    if seg:
+        seg = seg.strip().strip("/")
+        if "/" in seg or not seg:
+            print("Segment must be a single path component (no '/').", file=sys.stderr)
+            return 2
+        f.write_text(seg + "\n")
+        print(f"Dashboard moved to /{seg}/ — / now returns 404.")
+        return 0
+    cur = f.read_text().strip().strip("/") if f.exists() else ""
+    print(f"Dashboard path: /{cur}/" if cur else "Dashboard path: / (no secret path set)")
     return 0
 
 
@@ -473,11 +507,8 @@ def cmd_gallery(args) -> int:
     state = (getattr(args, "state", None) or "status").lower()
     if state == "on":
         flag.write_text("on\n")
-        print("Gallery enabled. / now shows previews of all shared links "
-              "(list/preview toggle), and each drop page gets a '← drop' back bar.")
-        if not (base / "index.hash").exists():
-            print("Note: set an index password (`drop index-password`) — "
-                  "the dashboard won't enumerate pages without one.")
+        print("Gallery enabled. The dashboard now shows previews of all shared "
+              "links (list/preview toggle), and each drop page gets a '← drop' back bar.")
     elif state == "off":
         flag.unlink(missing_ok=True)
         print("Gallery disabled. / is the plain list again.")
@@ -946,8 +977,18 @@ def main() -> None:
     p_idx.add_argument("password", nargs="?",
                        help="Password to set (auto-generated if omitted).")
     p_idx.add_argument("--clear", action="store_true",
-                       help="Remove the index password and disable the listing.")
+                       help="Remove the index password (free tailnet enumeration).")
     p_idx.set_defaults(func=cmd_index_password)
+
+    p_idxpath = sub.add_parser("index-path",
+                               help="Set/show/clear a secret dashboard path (vs /)")
+    p_idxpath.add_argument("segment", nargs="?",
+                           help="Path segment to serve the dashboard at (/<segment>/).")
+    p_idxpath.add_argument("--random", action="store_true",
+                           help="Generate a random secret segment.")
+    p_idxpath.add_argument("--clear", action="store_true",
+                           help="Move the dashboard back to /.")
+    p_idxpath.set_defaults(func=cmd_index_path)
 
     p_gallery = sub.add_parser("gallery",
                                help="Toggle the / preview gallery (on|off|status)")

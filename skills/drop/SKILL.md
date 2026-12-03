@@ -81,15 +81,26 @@ drop stop api
 | `drop logs <name> [--proxy|--tunnel] [-f]` | Tail a per-page log |
 | `drop remove <id|name>` | Remove a registered page |
 | `drop cleanup` | Remove entries whose source file no longer exists |
-| `drop index-password [PASS]` | Set/clear the dashboard (`/`) password (`--clear` disables it) |
-| `drop gallery [on\|off\|status]` | Toggle the `/` **preview gallery** — a grid of live-iframe previews of every shared link with a list/preview toggle (still behind the index password). Off by default. |
+| `drop index-password [PASS]` | Gate the dashboard with a password **even on the tailnet** (`--clear` → free tailnet enumeration). The dashboard is always 404 over the tunnel regardless. |
+| `drop index-path [SEG]` | Move the dashboard to a secret path `/<SEG>/` (`/`→404); `--random` generates one, `--clear` moves it back to `/`, no args prints the current path. |
+| `drop gallery [on\|off\|status]` | Toggle the dashboard **preview gallery** — a grid of live-iframe previews of every shared link with a list/preview toggle. Off by default. |
 
-## Gallery & the back bar
+## Dashboard gate, gallery & the back bar
 
-- **`drop gallery on`** turns the `/` dashboard into a **preview grid**: each shared
-  link is a live (lazy) iframe thumbnail with a **list ⇄ preview** toggle (`?view=`).
-  It still requires an index password to enumerate anything. `off` reverts to the
-  plain list; `status` prints the current state.
+**The dashboard** (the `/` listing / gallery of all your links) is a **tailnet-only
+surface**: a request arriving over the public Cloudflare tunnel always gets a plain
+404, so the list can never leak to the internet. On the tailnet it **enumerates
+freely with no password** by default. Set a password with **`drop index-password`**
+only when you want it gated even on the tailnet (e.g. you've let someone else into
+your tailnet); `--clear` returns to free tailnet enumeration.
+
+- **`drop index-path <seg>`** moves the dashboard to a secret path `/<seg>/` and makes
+  `/` return 404 — a pure-obscurity layer on top of the tailnet gate (a path leaks into
+  logs/history, so it is *not* a substitute for the password). `--random` generates a
+  segment, `--clear` moves it back to `/`. The `← drop` back bar follows the path.
+- **`drop gallery on`** turns the dashboard into a **preview grid**: each shared link is
+  a live (lazy) iframe thumbnail with a **list ⇄ preview** toggle (`?view=`). `off`
+  reverts to the plain list; `status` prints the current state.
 - **Back bar** — every served **HTML** page gets a small `← drop` bar linking back to
   the dashboard. This is **per-page and ON by default**; turn it off for a page with
   `drop add … --no-back-bar` or `drop update <id> --no-back-bar` (and back on with
@@ -130,7 +141,7 @@ drop stop api
 
 **Tailnet-only gate.** A page with no password and no `--public` is served only over the tailnet. The server tells the paths apart by the `CF-Connecting-IP`/`CF-Ray` headers that cloudflared stamps on every tunnel request (the client can't strip them), so a tunnel request to such a page gets a plain 404 — it can't leak to the internet. Give it a password (or `--external`/`--public`) to make it reachable from outside. This assumes cloudflared is the only public ingress; a different external proxy that doesn't set `CF-*` would need the check extended (`_request_is_external` in `server.py`).
 
-**Dashboard (`/`)** does not list your pages unless you set a dashboard password with `drop index-password`. Without one, `/` refuses to enumerate; with one, it prompts for that password (same cookie-form login) before showing the listing.
+**Dashboard (`/`)** is tailnet-only: over the public tunnel it is always 404. On the tailnet it enumerates your pages **freely with no password** by default. Set a password with `drop index-password` to require it even on the tailnet (cookie-form login); `drop index-path` can additionally move the listing to a secret path with `/`→404.
 
 **Apps** sit behind a thin reverse proxy that does HTTP basic auth. Proxy:
 - Validates path starts with `/` (SSRF guard)

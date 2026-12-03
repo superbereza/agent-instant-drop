@@ -88,6 +88,24 @@ def test_gallery_toggle(drop_home):
 
 
 @pytest.mark.e2e
+def test_index_path_set_show_clear(drop_home):
+    # default: no secret path
+    assert "no secret path" in _drop("index-path", drop_home=drop_home).stdout.lower()
+    # set
+    s = _drop("index-path", "dash-abc", drop_home=drop_home)
+    assert "/dash-abc/" in s.stdout
+    assert (drop_home / "index_path").read_text().strip() == "dash-abc"
+    # show reflects it
+    assert "/dash-abc/" in _drop("index-path", drop_home=drop_home).stdout
+    # reject a multi-segment value
+    bad = _drop("index-path", "a/b", drop_home=drop_home, expect_ok=False)
+    assert bad.returncode != 0
+    # clear
+    _drop("index-path", "--clear", drop_home=drop_home)
+    assert not (drop_home / "index_path").exists()
+
+
+@pytest.mark.e2e
 def test_add_no_back_bar_persists(drop_home, tmp_path):
     import json
     f = tmp_path / "r.html"
