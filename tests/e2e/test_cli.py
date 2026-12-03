@@ -88,6 +88,30 @@ def test_gallery_toggle(drop_home):
 
 
 @pytest.mark.e2e
+def test_add_password_persists_cleartext_and_hash(drop_home, tmp_path):
+    import json
+    f = tmp_path / "r.html"
+    f.write_text("<h1>x</h1>")
+    _drop("add", str(f), "--password", "mysecret", "--name", "pw-page", drop_home=drop_home)
+    raw = json.loads((drop_home / "pages.json").read_text())
+    pg = next(p for p in raw["pages"].values() if p["name"] == "pw-page")
+    assert pg["password"] == "mysecret"
+    assert pg["password_hash"] and pg["password_hash"] != "mysecret"
+
+
+@pytest.mark.e2e
+def test_update_password_persists_cleartext(drop_home, tmp_path):
+    import json
+    f = tmp_path / "r.html"
+    f.write_text("<h1>x</h1>")
+    p1 = _drop("add", str(f), "--name", "upd-pw", drop_home=drop_home)
+    pid = [ln for ln in p1.stdout.splitlines() if "Published:" in ln][0].split("/p/")[1].split("/")[0]
+    _drop("update", pid, "--password", "rotated1", drop_home=drop_home)
+    raw = json.loads((drop_home / "pages.json").read_text())
+    assert raw["pages"][pid]["password"] == "rotated1"
+
+
+@pytest.mark.e2e
 def test_index_path_set_show_clear(drop_home):
     # default: no secret path
     assert "no secret path" in _drop("index-path", drop_home=drop_home).stdout.lower()
