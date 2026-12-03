@@ -108,6 +108,16 @@ your tailnet); `--clear` returns to free tailnet enumeration.
   **Never injected over the public tunnel** — a page you share out stays clean (the
   dashboard is 404 externally, so the bar would be a dead link that hints the private
   dashboard exists).
+- **Share control** — the bar (and every gallery card / list row) carries a **Share**
+  menu to manage a page without the CLI: copy the tailnet link; publish externally
+  **with a password** or **publicly** (no password → open to anyone with the link);
+  once published, **see and copy the password** and the external link; rotate the
+  password; switch between password/public; **close sharing** (back to tailnet-only);
+  and **delete** the link (two-tap confirm). It drives the tailnet-only `/_share/<id>`
+  endpoint, so it is **never reachable over the tunnel**, and when an index password is
+  set it is gated by that password too. Publishing starts the cloudflared tunnel as
+  needed. (Passwords are stored in cleartext under `~/.drop/pages.json` so the menu can
+  show them — a tailnet-local file; they are never sent over the tunnel.)
 
 > **Before you hand a link to your human:** the URL `drop add` prints is the *resolved
 > public base*. If it's a `127.0.0.1` loopback (drop couldn't determine a shareable
