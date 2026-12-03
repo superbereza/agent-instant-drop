@@ -182,8 +182,12 @@ def _list_items(pages) -> str:
         url = _page_url(pid, page)
         desc = page.description or ""
         items.append(
-            f'<li><a href="{html.escape(url)}">{html.escape(label)}</a>'
-            f"{' — ' + html.escape(desc) if desc else ''}</li>"
+            '<li style="display:flex;align-items:center;justify-content:space-between;gap:1em">'
+            f'<span><a href="{html.escape(url)}">{html.escape(label)}</a>'
+            f"{' — ' + html.escape(desc) if desc else ''}</span>"
+            f'<button class="ds-share-trigger" type="button" data-share-trigger="{html.escape(pid)}" '
+            'aria-haspopup="menu" aria-expanded="false" title="Share">⋯</button>'
+            "</li>"
         )
     return "<ul>" + "".join(items) + "</ul>"
 
@@ -209,10 +213,15 @@ def _render_gallery(pages, view: str) -> str:
             label = page.name or pid
             url = _page_url(pid, page)
             desc = f'<div class="desc">{html.escape(page.description)}</div>' if page.description else ""
+            trigger = (f'<button class="ds-share-trigger" type="button" '
+                       f'data-share-trigger="{html.escape(pid)}" aria-haspopup="menu" '
+                       'aria-expanded="false" title="Share">⋯</button>')
             cards.append(
                 '<div class="card">'
-                f'<div class="head"><div class="name">'
-                f'<a href="{html.escape(url)}">{html.escape(label)}</a></div>{desc}</div>'
+                '<div class="head" style="display:flex;align-items:flex-start;'
+                'justify-content:space-between;gap:.6em">'
+                f'<div><div class="name"><a href="{html.escape(url)}">'
+                f'{html.escape(label)}</a></div>{desc}</div>{trigger}</div>'
                 f'<div class="thumb"><iframe src="{html.escape(url)}" loading="lazy" '
                 'sandbox="allow-scripts allow-same-origin" scrolling="no" tabindex="-1"></iframe>'
                 f'<a class="open" href="{html.escape(url)}" aria-label="{html.escape(label)}"></a></div>'
@@ -407,6 +416,9 @@ def _dashboard_response():
     else:
         body = _INDEX_TEMPLATE.format(
             listing=_list_items(pages) if pages else "<p>No pages published.</p>")
+    # The dashboard is tailnet-only (404 over the tunnel), so the Share asset is
+    # safe to include here; it wires every per-page Share trigger on this page.
+    body = body + _SHARE_ASSET
     resp = make_response(body, 200)
     resp.headers["Cache-Control"] = "no-store"
     return resp
