@@ -331,7 +331,7 @@ _SHARE_ASSET = r'''<!--drop-share-asset-->
   function post(action){
     fetch("/_share/"+encodeURIComponent(curId),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:action})})
      .then(function(r){if(r.status===503){toast("External sharing unavailable (no tunnel)");return null;}return r.json();})
-     .then(function(info){if(!info)return;if(info.deleted){var onBar=curTrigger&&curTrigger.closest(".ds-bar");close();if(onBar){var home=document.querySelector(".ds-home");location.href=home?home.getAttribute("href"):"/";}else{location.reload();}return;}if(pop){pop.innerHTML=render(info);if(curTrigger)place(curTrigger);}})
+     .then(function(info){if(!info)return;if(info.deleted){var onBar=curTrigger&&curTrigger.closest(".ds-bar");close();if(onBar){var home=document.querySelector(".ds-home");location.href=home?home.getAttribute("href"):"/";}else{location.reload();}return;}confirmDel=false;if(pop){pop.innerHTML=render(info);if(curTrigger)place(curTrigger);}})
      .catch(function(){toast("Action failed");});
   }
   document.addEventListener("click",function(e){
@@ -339,10 +339,10 @@ _SHARE_ASSET = r'''<!--drop-share-asset-->
     if(trig){e.preventDefault();if(pop&&curTrigger===trig){close();}else{openFor(trig);}return;}
     if(pop&&!e.target.closest(".ds-pop")){close();return;}
     var row=e.target.closest(".ds-row");if(!row||!pop)return;
-    if(row.hasAttribute("data-copy")){copy(row.getAttribute("data-copy"));return;}
+    if(row.hasAttribute("data-copy")){confirmDel=false;copy(row.getAttribute("data-copy"));return;}
     var action=row.getAttribute("data-action");if(!action)return;
     if(action==="delete"){if(!confirmDel){confirmDel=true;row.querySelector(".ds-lbl").textContent="Confirm delete?";return;}post("delete");return;}
-    post(action);
+    confirmDel=false;post(action);
   });
   document.addEventListener("keydown",function(e){if(e.key==="Escape")close();});
   window.addEventListener("resize",function(){if(pop&&curTrigger)place(curTrigger);});
@@ -351,24 +351,28 @@ _SHARE_ASSET = r'''<!--drop-share-asset-->
 '''
 
 
-def _bar(page_id: str) -> str:
+def _bar(page_id: str, with_share: bool) -> str:
     """The fixed, unobtrusive top bar: '← drop' (to the dashboard) on the left,
-    a Share trigger on the right. The trigger is wired by _SHARE_ASSET."""
+    and — only when management is allowed — a Share trigger on the right (wired
+    by _SHARE_ASSET)."""
+    share = ""
+    if with_share:
+        share = (f'<button class="ds-share-trigger" type="button" '
+                 f'data-share-trigger="{html.escape(page_id)}" aria-haspopup="menu" '
+                 'aria-expanded="false">Share</button>')
     return (
         '<div class="ds-bar">'
         f'<a class="ds-home" href="{html.escape(_dashboard_url())}">← drop</a>'
-        f'<button class="ds-share-trigger" type="button" '
-        f'data-share-trigger="{html.escape(page_id)}" aria-haspopup="menu" '
-        'aria-expanded="false">Share</button>'
-        '</div>'
+        f'{share}</div>'
     )
 
 
-def _inject_back_bar(markup: str, page_id: str) -> str:
-    """Insert the top bar + the Share asset just after <body> (else prepend).
-    Caller only invokes this for tailnet (non-external) HTML requests."""
+def _inject_back_bar(markup: str, page_id: str, with_share: bool) -> str:
+    """Insert the top bar just after <body> (else prepend); append the Share
+    asset only when management is allowed. Caller only invokes this for tailnet
+    (non-external) HTML requests."""
     import re
-    blob = _bar(page_id) + _SHARE_ASSET
+    blob = _bar(page_id, with_share) + (_SHARE_ASSET if with_share else "")
     m = re.search(r"<body[^>]*>", markup, re.IGNORECASE)
     return markup[:m.end()] + blob + markup[m.end():] if m else blob + markup
 
@@ -441,6 +445,19 @@ def index_secret(idx_token: str):
 
 
 # ---- Share control (tailnet-only) ----
+
+def _management_allowed() -> bool:
+    """Whether this request may use the management surface (the Share control
+    and /_share). When an index password gates the dashboard, it must gate these
+    too — otherwise a tailnet peer who doesn't have it could still reveal a
+    page's password, change its exposure, or delete it via the Share menu. With
+    no index password set, management is open on the tailnet (same as the
+    dashboard)."""
+    h = _read_index_hash()
+    if not h:
+        return True
+    return request.cookies.get("drop_index_auth") == h
+
 
 def _external_base() -> str | None:
     """Public cloudflared tunnel base URL (for external shares), or None.
@@ -537,7 +554,7 @@ def _share_response(page_id: str, page):
 
 @app.route("/_share/<page_id>", methods=["GET", "POST"])
 def share_endpoint(page_id: str):
-    if _request_is_external():
+    if _request_is_external() or not _management_allowed():
         abort(404)
     page = storage.get_page(page_id)
     if page is None or page.type != "static":
@@ -673,7 +690,7 @@ def serve_page(page_id: str, filepath: str):
             markup = target.read_text(encoding="utf-8", errors="replace")
         except OSError:
             abort(404)
-        resp = make_response(_inject_back_bar(markup, page_id), 200)
+        resp = make_response(_inject_back_bar(markup, page_id, _management_allowed()), 200)
         resp.headers["Content-Type"] = "text/html; charset=utf-8"
         return resp
     return send_file(str(target), mimetype=mime)

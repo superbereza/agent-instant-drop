@@ -431,6 +431,24 @@ def test_share_control_on_page_bar(client, drop_home, tmp_path):
     assert "drop-share-asset" in body            # the injected CSS+JS asset marker
 
 
+def test_share_control_gated_by_index_password(client, drop_home, tmp_path):
+    # With an index password set, the injected Share control is withheld from a
+    # viewer who lacks the index cookie (the ← drop nav bar still shows).
+    src = tmp_path / "pg.html"
+    src.write_text("<html><body><p>content</p></body></html>")
+    storage.add_page(storage.Page(page_id="shgate", source=src, type="static",
+                                  name="pg", is_public=True))
+    h = auth.hash_password("idxpw")
+    (Path(drop_home) / "index.hash").write_text(h)
+    body = client.get("/p/shgate/pg/").data.decode()
+    assert "← drop" in body                       # nav bar stays
+    assert "data-share-trigger" not in body       # but no Share management
+    assert "drop-share-asset" not in body
+    client.set_cookie("drop_index_auth", h)
+    body2 = client.get("/p/shgate/pg/").data.decode()
+    assert 'data-share-trigger="shgate"' in body2  # with the index cookie, present
+
+
 def test_share_control_absent_over_tunnel(client, drop_home, tmp_path):
     src = tmp_path / "pg2.html"
     src.write_text("<html><body><p>content</p></body></html>")
