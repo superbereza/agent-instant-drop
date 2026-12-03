@@ -310,6 +310,7 @@ def cmd_add(args) -> int:
         description=args.desc or "",
         is_public=bool(args.public),
         password_hash=password_hash,
+        password=plaintext_pw or "",
         back_bar=not getattr(args, "no_back_bar", False),
         run_cmd=args.run or "",
         port=args.port or 0,
@@ -743,6 +744,7 @@ def cmd_update(args) -> int:
         raw = (args.password if args.password is not True
                else generate_password(config.STATIC_PASSWORD_LENGTH))
         page.password_hash = hash_password(raw)
+        page.password = raw
         new_pw = raw
         changed.append("password")
     back_bar = getattr(args, "back_bar", None)
