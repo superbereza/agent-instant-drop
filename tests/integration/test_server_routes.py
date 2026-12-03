@@ -276,3 +276,70 @@ def test_tunnel_cannot_login_to_tailnet_only_page(client, drop_home, tmp_path):
     _mk_static(drop_home, tmp_path, "tnpost")
     r = client.post("/p/tnpost/", data={"password": "x"}, headers=_TUNNEL_HDR)
     assert r.status_code == 404
+
+
+# ---- Gallery (drop gallery on) ----
+
+def _enable_gallery(drop_home):
+    (Path(drop_home) / "gallery.on").write_text("on\n")
+
+
+def test_gallery_preview_grid(client, drop_home, tmp_path):
+    _mk_static(drop_home, tmp_path, "galp1", is_public=True)
+    _enable_gallery(drop_home)
+    client.set_cookie("drop_index_auth", _enable_index(drop_home))
+    body = client.get("/").data.decode()
+    assert "<iframe" in body          # preview is the default view
+    assert "/p/galp1/" in body
+    assert "Preview" in body and "List" in body   # the toggle
+
+
+def test_gallery_list_view(client, drop_home, tmp_path):
+    _mk_static(drop_home, tmp_path, "galp2", is_public=True)
+    _enable_gallery(drop_home)
+    client.set_cookie("drop_index_auth", _enable_index(drop_home))
+    body = client.get("/?view=list").data.decode()
+    assert "<iframe" not in body
+    assert "<ul>" in body and "/p/galp2/" in body
+
+
+def test_gallery_still_needs_index_password(client, drop_home, tmp_path):
+    # Gallery on but no index password → must NOT enumerate.
+    _mk_static(drop_home, tmp_path, "galsekret", is_public=True)
+    _enable_gallery(drop_home)
+    r = client.get("/")
+    assert "galsekret" not in r.data.decode()
+    assert b"index-password" in r.data
+
+
+def test_back_bar_injected_by_default(client, drop_home, tmp_path):
+    # Per-page, default ON — independent of the gallery flag.
+    src = tmp_path / "pg.html"
+    src.write_text("<html><body><p>content</p></body></html>")
+    storage.add_page(storage.Page(page_id="bbpage", source=src, type="static",
+                                  name="pg", is_public=True))
+    body = client.get("/p/bbpage/pg/").data.decode()
+    assert "← drop" in body
+    assert 'href="/"' in body
+    assert "<p>content</p>" in body            # original markup preserved
+
+
+def test_back_bar_suppressed_per_page(client, drop_home, tmp_path):
+    # back_bar=False on the page → no injection, even though it's HTML.
+    src = tmp_path / "pg2.html"
+    src.write_text("<html><body><p>content</p></body></html>")
+    storage.add_page(storage.Page(page_id="bbpage2", source=src, type="static",
+                                  name="pg2", is_public=True, back_bar=False))
+    body = client.get("/p/bbpage2/pg2/").data.decode()
+    assert "← drop" not in body
+    assert "<p>content</p>" in body
+
+
+def test_back_bar_not_injected_into_non_html(client, drop_home, tmp_path):
+    src = tmp_path / "data.json"
+    src.write_text('{"a":1}')
+    storage.add_page(storage.Page(page_id="bbjson", source=src, type="static",
+                                  name="d", is_public=True))
+    body = client.get("/p/bbjson/d/").data.decode()
+    assert "← drop" not in body
+    assert '{"a":1}' in body

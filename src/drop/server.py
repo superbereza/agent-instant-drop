@@ -91,6 +91,18 @@ def _read_index_hash() -> str:
         return ""
 
 
+def _gallery_flag_file() -> Path:
+    base = Path(os.environ.get("DROP_HOME") or Path.home() / ".drop")
+    return base / "gallery.on"
+
+
+def _gallery_enabled() -> bool:
+    """Opt-in feature flag (`drop gallery on`): the `/` dashboard shows a
+    preview grid of every shared link with a list/preview toggle, and each
+    served drop page gets a '← drop' back bar. Off by default."""
+    return _gallery_flag_file().exists()
+
+
 # ---- Index ----
 
 _INDEX_TEMPLATE = """\
@@ -103,6 +115,101 @@ _INDEX_TEMPLATE = """\
 </body></html>
 """
 
+_GALLERY_TEMPLATE = """\
+<!doctype html>
+<html><head><meta charset="utf-8"><title>drop</title>
+<style>
+ body{{font-family:system-ui;margin:0;padding:1.5em 2em}}
+ a{{color:#0366d6}}
+ h1{{margin:0 0 .2em}}
+ .toggle{{margin:.5em 0 1.2em;font-size:.95em}}
+ .toggle a{{text-decoration:none;padding:.25em .7em;border:1px solid #d0d7de;border-radius:6px;margin-right:.4em}}
+ .toggle a.on{{background:#0366d6;color:#fff;border-color:#0366d6}}
+ ul{{line-height:1.7}}
+ .grid{{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:1.2em}}
+ .card{{border:1px solid #d0d7de;border-radius:10px;overflow:hidden;background:#fff}}
+ .card .head{{padding:.6em .8em;border-bottom:1px solid #eaeef2}}
+ .card .head .name{{font-weight:600}}
+ .card .head .desc{{color:#57606a;font-size:.88em}}
+ .thumb{{position:relative;height:220px;background:#f6f8fa}}
+ .thumb iframe{{position:absolute;top:0;left:0;width:200%;height:440px;border:0;
+   transform:scale(.5);transform-origin:0 0;background:#fff}}
+ .thumb a.open{{position:absolute;inset:0;z-index:2}}
+</style>
+</head><body>
+<h1>drop</h1>
+<div class="toggle">{toggle}</div>
+{body}
+</body></html>
+"""
+
+
+def _page_url(pid: str, page) -> str:
+    return f"/p/{pid}/{page.name}/" if page.name else f"/p/{pid}/"
+
+
+def _list_items(pages) -> str:
+    items = []
+    for pid, page in pages.items():
+        label = page.name or pid
+        url = _page_url(pid, page)
+        desc = page.description or ""
+        items.append(
+            f'<li><a href="{html.escape(url)}">{html.escape(label)}</a>'
+            f"{' — ' + html.escape(desc) if desc else ''}</li>"
+        )
+    return "<ul>" + "".join(items) + "</ul>"
+
+
+def _render_gallery(pages, view: str) -> str:
+    """The `/` dashboard with a list/preview toggle. Preview = a grid of cards,
+    each a lazy iframe of the real page (so it stays current) under a clickable
+    title. Tailnet-only pages embed fine here (dashboard is served on the same
+    tailnet origin); over the public tunnel they 404 as usual, so their iframe
+    just shows empty — nothing leaks."""
+    view = "list" if view == "list" else "preview"
+    def tog(v, text):
+        cls = ' class="on"' if v == view else ""
+        return f'<a href="?view={v}"{cls}>{text}</a>'
+    toggle = tog("preview", "Preview") + tog("list", "List")
+    if not pages:
+        body = "<p>No pages published.</p>"
+    elif view == "list":
+        body = _list_items(pages)
+    else:
+        cards = []
+        for pid, page in pages.items():
+            label = page.name or pid
+            url = _page_url(pid, page)
+            desc = f'<div class="desc">{html.escape(page.description)}</div>' if page.description else ""
+            cards.append(
+                '<div class="card">'
+                f'<div class="head"><div class="name">'
+                f'<a href="{html.escape(url)}">{html.escape(label)}</a></div>{desc}</div>'
+                f'<div class="thumb"><iframe src="{html.escape(url)}" loading="lazy" '
+                'sandbox="allow-scripts allow-same-origin" scrolling="no" tabindex="-1"></iframe>'
+                f'<a class="open" href="{html.escape(url)}" aria-label="{html.escape(label)}"></a></div>'
+                "</div>"
+            )
+        body = '<div class="grid">' + "".join(cards) + "</div>"
+    return _GALLERY_TEMPLATE.format(toggle=toggle, body=body)
+
+
+_BACK_BAR = (
+    '<div style="position:fixed;top:0;left:0;right:0;z-index:2147483647;'
+    'background:#0366d6;color:#fff;font:14px/1.4 system-ui;padding:6px 12px;'
+    'box-shadow:0 1px 4px rgba(0,0,0,.3)">'
+    '<a href="/" style="color:#fff;text-decoration:none">← drop</a></div>'
+)
+
+
+def _inject_back_bar(markup: str) -> str:
+    """Insert the '← drop' bar just after <body> (else prepend). Only used for
+    HTML documents when the gallery flag is on."""
+    import re
+    m = re.search(r"<body[^>]*>", markup, re.IGNORECASE)
+    return markup[:m.end()] + _BACK_BAR + markup[m.end():] if m else _BACK_BAR + markup
+
 
 @app.route("/")
 def index():
@@ -111,6 +218,8 @@ def index():
         # No dashboard password configured → never enumerate published pages.
         # (Enumeration leaked every page's name + description to anyone with the
         # server URL.) Set one with `drop index-password` to enable the listing.
+        # The gallery enumerates even more (visual previews), so it stays behind
+        # this same gate.
         resp = make_response(_INDEX_TEMPLATE.format(
             listing="<p>Index disabled. Run <code>drop index-password</code> "
                     "to enable the dashboard.</p>"), 200)
@@ -123,20 +232,12 @@ def index():
         return resp
 
     pages = storage.list_pages()
-    if not pages:
-        listing = "<p>No pages published.</p>"
+    if _gallery_enabled():
+        body = _render_gallery(pages, request.args.get("view", "preview"))
     else:
-        items = []
-        for pid, page in pages.items():
-            label = page.name or pid
-            url = f"/p/{pid}/{page.name}/" if page.name else f"/p/{pid}/"
-            desc = page.description or ""
-            items.append(
-                f'<li><a href="{html.escape(url)}">{html.escape(label)}</a>'
-                f" — {html.escape(desc)}</li>"
-            )
-        listing = "<ul>" + "".join(items) + "</ul>"
-    resp = make_response(_INDEX_TEMPLATE.format(listing=listing), 200)
+        body = _INDEX_TEMPLATE.format(
+            listing=_list_items(pages) if pages else "<p>No pages published.</p>")
+    resp = make_response(body, 200)
     resp.headers["Cache-Control"] = "no-store"
     return resp
 
@@ -232,7 +333,20 @@ def serve_page(page_id: str, filepath: str):
         abort(404)
 
     mime, _ = mimetypes.guess_type(target.name)
-    return send_file(str(target), mimetype=mime or "application/octet-stream")
+    mime = mime or "application/octet-stream"
+    # Per-page back bar (default on): inject a '← drop' nav bar into HTML
+    # documents so each page can navigate back to the dashboard. Toggle per page
+    # with `drop add --no-back-bar` / `drop update <id> --no-back-bar`. HTML
+    # only; other content types stream as-is.
+    if getattr(page, "back_bar", True) and mime == "text/html":
+        try:
+            markup = target.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            abort(404)
+        resp = make_response(_inject_back_bar(markup), 200)
+        resp.headers["Content-Type"] = "text/html; charset=utf-8"
+        return resp
+    return send_file(str(target), mimetype=mime)
 
 
 @app.route("/p/<page_id>/", methods=["POST"], defaults={"filepath": ""})

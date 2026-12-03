@@ -47,6 +47,7 @@ class Page:
     created_at: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
     # static-only
     password_hash: str = ""
+    back_bar: bool = True  # inject a '← drop' nav bar into served HTML (per-page, default on)
     # app-only
     run_cmd: str = ""
     port: int = 0
@@ -79,6 +80,7 @@ def _page_from_dict(d: dict) -> Page:
         is_public=d.get("is_public", False),
         created_at=d.get("created_at", ""),
         password_hash=d.get("password_hash", ""),
+        back_bar=d.get("back_bar", True),
         run_cmd=d.get("run_cmd", ""),
         port=d.get("port", 0),
         auth=auth,

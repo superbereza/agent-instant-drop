@@ -82,6 +82,18 @@ drop stop api
 | `drop remove <id|name>` | Remove a registered page |
 | `drop cleanup` | Remove entries whose source file no longer exists |
 | `drop index-password [PASS]` | Set/clear the dashboard (`/`) password (`--clear` disables it) |
+| `drop gallery [on\|off\|status]` | Toggle the `/` **preview gallery** — a grid of live-iframe previews of every shared link with a list/preview toggle (still behind the index password). Off by default. |
+
+## Gallery & the back bar
+
+- **`drop gallery on`** turns the `/` dashboard into a **preview grid**: each shared
+  link is a live (lazy) iframe thumbnail with a **list ⇄ preview** toggle (`?view=`).
+  It still requires an index password to enumerate anything. `off` reverts to the
+  plain list; `status` prints the current state.
+- **Back bar** — every served **HTML** page gets a small `← drop` bar linking back to
+  the dashboard. This is **per-page and ON by default**; turn it off for a page with
+  `drop add … --no-back-bar` or `drop update <id> --no-back-bar` (and back on with
+  `--back-bar`). It's injected into HTML only; other file types stream untouched.
 
 > **Before you hand a link to your human:** the URL `drop add` prints is the *resolved
 > public base*. If it's a `127.0.0.1` loopback (drop couldn't determine a shareable
@@ -97,6 +109,7 @@ drop stop api
 - `--password [PASS]` / `-p [PASS]` — static-page password (also makes the page reachable externally, behind it). Default when omitted: no password for a plain `add`, auto-generated for `--external`.
 - `--external` — static only: expose the page over the public tunnel and print the tunnel link; auto-passwords it unless `-p`/`--public` says otherwise. Without this flag a static page is tailnet-only.
 - `--public` — serve with no auth AND expose externally (public, no password). Apps and pages.
+- `--no-back-bar` — static only: don't inject the `← drop` nav bar into this page's HTML (default: injected).
 - `--run <cmd>` / `-r <cmd>` — command to spawn (makes the entry an app)
 - `--port <N>` — app port (required with `--run`)
 - `--auth basic[:user:pass]` — explicit basic auth for apps (default: auto-gen `drop:<12char>`)

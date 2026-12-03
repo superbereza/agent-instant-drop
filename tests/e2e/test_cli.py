@@ -77,6 +77,28 @@ def test_add_external_rejected_for_apps(drop_home, tmp_path):
 
 
 @pytest.mark.e2e
+def test_gallery_toggle(drop_home):
+    assert "off" in _drop("gallery", drop_home=drop_home).stdout.lower()
+    on = _drop("gallery", "on", drop_home=drop_home)
+    assert "enabled" in on.stdout.lower()
+    assert (drop_home / "gallery.on").exists()
+    assert "on" in _drop("gallery", "status", drop_home=drop_home).stdout.lower()
+    _drop("gallery", "off", drop_home=drop_home)
+    assert not (drop_home / "gallery.on").exists()
+
+
+@pytest.mark.e2e
+def test_add_no_back_bar_persists(drop_home, tmp_path):
+    import json
+    f = tmp_path / "r.html"
+    f.write_text("<h1>x</h1>")
+    _drop("add", str(f), "--no-back-bar", "--name", "nbb", drop_home=drop_home)
+    raw = json.loads((drop_home / "pages.json").read_text())
+    pg = next(p for p in raw["pages"].values() if p["name"] == "nbb")
+    assert pg["back_bar"] is False
+
+
+@pytest.mark.e2e
 def test_add_static_public(drop_home, tmp_path):
     f = tmp_path / "report.html"
     f.write_text("<h1>x</h1>")

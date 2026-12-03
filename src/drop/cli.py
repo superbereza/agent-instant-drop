@@ -310,6 +310,7 @@ def cmd_add(args) -> int:
         description=args.desc or "",
         is_public=bool(args.public),
         password_hash=password_hash,
+        back_bar=not getattr(args, "no_back_bar", False),
         run_cmd=args.run or "",
         port=args.port or 0,
         auth=auth_block,
@@ -456,6 +457,35 @@ def cmd_index_password(args) -> int:
     hash_file.write_text(hash_password(raw_pw))
     print(f"Index password set: {raw_pw}")
     print("The dashboard at / now requires this password.")
+    return 0
+
+
+def cmd_gallery(args) -> int:
+    """Toggle the `/` preview gallery (a flag file in ~/.drop).
+
+    On: `/` shows a grid of live-iframe previews of every shared link with a
+    list/preview toggle, and each served HTML page gets a '← drop' back bar.
+    The dashboard still needs an index password to enumerate anything.
+    """
+    base = _drop_base()
+    base.mkdir(parents=True, exist_ok=True)
+    flag = base / "gallery.on"
+    state = (getattr(args, "state", None) or "status").lower()
+    if state == "on":
+        flag.write_text("on\n")
+        print("Gallery enabled. / now shows previews of all shared links "
+              "(list/preview toggle), and each drop page gets a '← drop' back bar.")
+        if not (base / "index.hash").exists():
+            print("Note: set an index password (`drop index-password`) — "
+                  "the dashboard won't enumerate pages without one.")
+    elif state == "off":
+        flag.unlink(missing_ok=True)
+        print("Gallery disabled. / is the plain list again.")
+    elif state == "status":
+        print(f"Gallery: {'on' if flag.exists() else 'off'}")
+    else:
+        print(f"unknown state '{state}' (use: on | off | status)", file=sys.stderr)
+        return 2
     return 0
 
 
@@ -684,8 +714,15 @@ def cmd_update(args) -> int:
         page.password_hash = hash_password(raw)
         new_pw = raw
         changed.append("password")
+    back_bar = getattr(args, "back_bar", None)
+    if back_bar is not None:
+        if page.type != "static":
+            return _err("--back-bar/--no-back-bar applies to static pages only")
+        page.back_bar = back_bar
+        changed.append(f"back-bar {'on' if back_bar else 'off'}")
     if not changed:
-        return _err("nothing to update", hint="pass --desc, --name, and/or --password")
+        return _err("nothing to update",
+                    hint="pass --desc, --name, --password, and/or --back-bar/--no-back-bar")
     try:
         storage.update_page(page)
     except ValueError as e:
@@ -875,6 +912,9 @@ def main() -> None:
     p_add.add_argument("--new", action="store_true",
                        help="Force a fresh page even if this source is already "
                             "published (default: reuse the existing link).")
+    p_add.add_argument("--no-back-bar", action="store_true",
+                       help="Static only: do NOT inject the '← drop' nav bar into "
+                            "this page's HTML (default: injected).")
     p_add.set_defaults(func=cmd_add)
 
     p_update = sub.add_parser("update",
@@ -884,6 +924,11 @@ def main() -> None:
     p_update.add_argument("--desc", "-d")
     p_update.add_argument("--password", "-p", nargs="?", const=True, default=None,
                           help="Rotate the static-page password (auto-gen if no value).")
+    bb = p_update.add_mutually_exclusive_group()
+    bb.add_argument("--back-bar", dest="back_bar", action="store_true", default=None,
+                    help="Inject the '← drop' nav bar into this page's HTML.")
+    bb.add_argument("--no-back-bar", dest="back_bar", action="store_false", default=None,
+                    help="Stop injecting the '← drop' nav bar into this page.")
     p_update.set_defaults(func=cmd_update)
 
     p_tunnel = sub.add_parser("tunnel",
@@ -903,6 +948,13 @@ def main() -> None:
     p_idx.add_argument("--clear", action="store_true",
                        help="Remove the index password and disable the listing.")
     p_idx.set_defaults(func=cmd_index_password)
+
+    p_gallery = sub.add_parser("gallery",
+                               help="Toggle the / preview gallery (on|off|status)")
+    p_gallery.add_argument("state", nargs="?", choices=["on", "off", "status"],
+                           default="status",
+                           help="on = preview grid + back bar; off = plain list; status (default)")
+    p_gallery.set_defaults(func=cmd_gallery)
 
     p_list = sub.add_parser("list", help="List published pages")
     p_list.add_argument("--all", "-a", action="store_true")
