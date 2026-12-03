@@ -1,6 +1,5 @@
 """Tests for drop.storage — Page dataclass, CRUD, UNIQUE name constraint."""
 
-from datetime import datetime, UTC
 from pathlib import Path
 
 import pytest

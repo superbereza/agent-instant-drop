@@ -14,7 +14,6 @@ All user-influenced HTML is escaped via html.escape.
 import html
 import mimetypes
 import os
-from datetime import datetime, UTC, timedelta
 from pathlib import Path
 
 from flask import Flask, Response, abort, make_response, request, send_file
