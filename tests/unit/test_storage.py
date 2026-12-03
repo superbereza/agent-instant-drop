@@ -49,6 +49,23 @@ def test_page_app_with_auth(drop_home):
     assert p.auth.user == "drop"
 
 
+# Cleartext password field (display-only; hash stays the verify path)
+
+def test_page_password_roundtrips(drop_home):
+    p = storage.Page(page_id="pw1", source=Path("/x.html"), type="static",
+                     password_hash="h", password="raw-secret")
+    storage.add_page(p)
+    got = storage.get_page("pw1")
+    assert got.password == "raw-secret"
+
+
+def test_page_password_defaults_empty_for_legacy(drop_home):
+    # a dict with no 'password' key (legacy row) loads as ""
+    pg = storage._page_from_dict(
+        {"page_id": "l1", "source": "/x", "type": "static", "password_hash": "h"})
+    assert pg.password == ""
+
+
 # Round-trip via JSON
 
 def test_save_and_load_round_trip(drop_home):
