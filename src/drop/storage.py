@@ -9,7 +9,7 @@ import json
 import os
 import shutil
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, UTC
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
 
@@ -44,7 +44,7 @@ class Page:
     name: str = ""
     description: str = ""
     is_public: bool = False
-    created_at: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
+    created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     # static-only
     password_hash: str = ""
     password: str = ""  # cleartext, DISPLAY-ONLY (Share menu); hash stays the verify path
