@@ -6,3 +6,6 @@ __pycache__/
 dist/
 build/
 *.pyc
+
+# local process docs (superpowers specs/plans) — not for the public repo
+docs/superpowers/
