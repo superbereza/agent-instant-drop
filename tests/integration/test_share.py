@@ -65,6 +65,18 @@ def test_share_unknown_page_404(client, drop_home):
     assert client.get("/_share/nope").status_code == 404
 
 
+def test_share_requires_index_password_when_set(client, drop_home, tmp_path):
+    # When an index password gates the dashboard, /_share (reveal/mutate/delete)
+    # must honor it too — a tailnet peer without it can't manage pages.
+    _mk(drop_home, tmp_path, "sx", password_hash=auth.hash_password("pw"), password="pw")
+    h = auth.hash_password("idxpw")
+    (Path(drop_home) / "index.hash").write_text(h)
+    assert client.get("/_share/sx").status_code == 404          # no index cookie
+    client.set_cookie("drop_index_auth", h)
+    r = client.get("/_share/sx")
+    assert r.status_code == 200 and r.json["password"] == "pw"   # with it, full access
+
+
 # ---- POST mutations (Task 4) ----
 
 def _set_tunnel(drop_home, url="https://ext.example.com"):
