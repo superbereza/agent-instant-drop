@@ -20,7 +20,7 @@ from pathlib import Path
 from flask import Flask, Response, abort, make_response, request, send_file
 
 from . import config, storage
-from .auth import RateLimiter, verify_password
+from .auth import RateLimiter, verify_password, hash_password, generate_password
 from .manifest import load_manifest, safe_path
 
 
@@ -368,16 +368,89 @@ def _share_info(page_id: str, page) -> dict:
     return info
 
 
-@app.route("/_share/<page_id>")
-def share_info(page_id: str):
+def _server_port() -> int:
+    base = Path(os.environ.get("DROP_HOME") or Path.home() / ".drop")
+    pf = base / "port"
+    if pf.exists():
+        try:
+            return int(pf.read_text().strip())
+        except (OSError, ValueError):
+            pass
+    try:
+        return int(os.environ.get("DROP_PORT", "") or config.DEFAULT_SERVER_PORT)
+    except ValueError:
+        return config.DEFAULT_SERVER_PORT
+
+
+def _ensure_tunnel() -> str | None:
+    """Return the external tunnel base, starting a cloudflared quick-tunnel if
+    none is recorded. None if a tunnel can't be made available."""
+    base = _external_base()
+    if base:
+        return base
+    from .lifecycle.tunnel import start_tunnel
+    home = Path(os.environ.get("DROP_HOME") or Path.home() / ".drop")
+    log = home / "logs" / "static.tunnel.log"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    result = start_tunnel(_server_port(), log)
+    return result[0].rstrip("/") if result else None
+
+
+def _share_response(page_id: str, page):
+    resp = make_response(_share_info(page_id, page), 200)
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@app.route("/_share/<page_id>", methods=["GET", "POST"])
+def share_endpoint(page_id: str):
     if _request_is_external():
         abort(404)
     page = storage.get_page(page_id)
     if page is None or page.type != "static":
         abort(404)
-    resp = make_response(_share_info(page_id, page), 200)
-    resp.headers["Cache-Control"] = "no-store"
-    return resp
+
+    if request.method == "GET":
+        return _share_response(page_id, page)
+
+    action = (request.get_json(silent=True) or {}).get("action", "")
+
+    if action == "delete":
+        storage.remove_page(page_id)
+        return make_response({"deleted": True}, 200)
+
+    if action == "unshare":
+        page.password_hash = ""
+        page.password = ""
+        page.is_public = False
+        storage.update_page(page)
+        return _share_response(page_id, page)
+
+    if action == "rotate_password":
+        raw = generate_password(config.STATIC_PASSWORD_LENGTH)
+        page.password_hash = hash_password(raw)
+        page.password = raw
+        page.is_public = False
+        storage.update_page(page)
+        return _share_response(page_id, page)
+
+    if action in ("publish_password", "enable_password", "publish_public", "make_public"):
+        # Exposure actions need a live tunnel; don't mutate state if none.
+        if _ensure_tunnel() is None:
+            return make_response({"error": "tunnel_unavailable"}, 503)
+        if action in ("publish_password", "enable_password"):
+            raw = generate_password(config.STATIC_PASSWORD_LENGTH)
+            page.password_hash = hash_password(raw)
+            page.password = raw
+            page.is_public = False
+        else:  # publish_public / make_public
+            page.password_hash = ""
+            page.password = ""
+            page.is_public = True
+        storage.update_page(page)
+        return _share_response(page_id, page)
+
+    return make_response({"error": "unknown_action"}, 400)
 
 
 # ---- Page serving ----

@@ -63,3 +63,76 @@ def test_share_endpoint_404_over_tunnel(client, drop_home, tmp_path):
 
 def test_share_unknown_page_404(client, drop_home):
     assert client.get("/_share/nope").status_code == 404
+
+
+# ---- POST mutations (Task 4) ----
+
+def _set_tunnel(drop_home, url="https://ext.example.com"):
+    import json
+    (Path(drop_home) / "tunnel.json").write_text(json.dumps({"url": url}))
+
+
+def _post(client, pid, action, hdr=None):
+    return client.post(f"/_share/{pid}", json={"action": action}, headers=hdr or {})
+
+
+def test_publish_password(client, drop_home, tmp_path):
+    _mk(drop_home, tmp_path, "p1")
+    _set_tunnel(drop_home)
+    j = _post(client, "p1", "publish_password").json
+    assert j["state"] == "B" and j["password"] and j["external_url"].startswith("https://ext")
+    # page is now reachable over the tunnel (behind the password → 401, not 404)
+    assert client.get("/p/p1/", headers=_TUNNEL_HDR).status_code == 401
+
+
+def test_publish_public(client, drop_home, tmp_path):
+    _mk(drop_home, tmp_path, "p2")
+    _set_tunnel(drop_home)
+    j = _post(client, "p2", "publish_public").json
+    assert j["state"] == "C"
+    assert client.get("/p/p2/", headers=_TUNNEL_HDR).status_code == 200
+
+
+def test_rotate_password(client, drop_home, tmp_path):
+    _mk(drop_home, tmp_path, "p3", password_hash=auth.hash_password("old"), password="old")
+    _set_tunnel(drop_home)
+    j = _post(client, "p3", "rotate_password").json
+    assert j["state"] == "B" and j["password"] and j["password"] != "old"
+
+
+def test_make_public_clears_password(client, drop_home, tmp_path):
+    _mk(drop_home, tmp_path, "p4", password_hash=auth.hash_password("x"), password="x")
+    _set_tunnel(drop_home)
+    j = _post(client, "p4", "make_public").json
+    assert j["state"] == "C"
+    assert storage.get_page("p4").password_hash == "" and storage.get_page("p4").password == ""
+
+
+def test_enable_password_from_public(client, drop_home, tmp_path):
+    _mk(drop_home, tmp_path, "p5", is_public=True)
+    _set_tunnel(drop_home)
+    j = _post(client, "p5", "enable_password").json
+    assert j["state"] == "B" and j["password"]
+
+
+def test_unshare_returns_to_tailnet(client, drop_home, tmp_path):
+    _mk(drop_home, tmp_path, "p6", password_hash=auth.hash_password("x"), password="x")
+    j = _post(client, "p6", "unshare").json
+    assert j["state"] == "A"
+    assert client.get("/p/p6/", headers=_TUNNEL_HDR).status_code == 404
+
+
+def test_publish_without_tunnel_503_no_mutation(client, drop_home, tmp_path, monkeypatch):
+    _mk(drop_home, tmp_path, "p7")
+    # Simulate "no tunnel can be made available" (don't spawn a real cloudflared).
+    monkeypatch.setattr(server, "_ensure_tunnel", lambda: None)
+    r = _post(client, "p7", "publish_password")
+    assert r.status_code == 503
+    # state unchanged: still tailnet-only (404 over tunnel)
+    assert storage.get_page("p7").password_hash == ""
+    assert client.get("/p/p7/", headers=_TUNNEL_HDR).status_code == 404
+
+
+def test_share_post_404_over_tunnel(client, drop_home, tmp_path):
+    _mk(drop_home, tmp_path, "p8")
+    assert _post(client, "p8", "publish_public", hdr=_TUNNEL_HDR).status_code == 404
