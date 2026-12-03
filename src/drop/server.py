@@ -222,25 +222,146 @@ def _render_gallery(pages, view: str) -> str:
     return _GALLERY_TEMPLATE.format(toggle=toggle, body=body)
 
 
-def _back_bar() -> str:
-    """The fixed '← drop' bar, linking back to the dashboard at its current
-    location (`/` or the configured secret path)."""
+_SHARE_ASSET = r'''<!--drop-share-asset-->
+<style>
+ .ds-bar{position:fixed;top:0;left:0;right:0;z-index:2147483646;display:flex;
+   align-items:center;justify-content:space-between;gap:1em;padding:6px 12px;
+   font:13.5px/1.4 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;
+   background:color-mix(in srgb, Canvas 72%, transparent);
+   -webkit-backdrop-filter:saturate(180%) blur(14px);backdrop-filter:saturate(180%) blur(14px);
+   border-bottom:0.5px solid color-mix(in srgb, CanvasText 18%, transparent);color:CanvasText}
+ @supports not (background: color-mix(in srgb, Canvas 72%, transparent)){
+   .ds-bar{background:rgba(245,245,247,.9)}}
+ .ds-bar a.ds-home{color:color-mix(in srgb, CanvasText 60%, transparent);text-decoration:none}
+ .ds-bar a.ds-home:hover{color:CanvasText}
+ .ds-share-trigger{font:inherit;cursor:pointer;background:transparent;border:0;
+   color:color-mix(in srgb, CanvasText 60%, transparent);padding:2px 6px;border-radius:7px}
+ .ds-share-trigger:hover{color:CanvasText;background:color-mix(in srgb, CanvasText 8%, transparent)}
+ .ds-pop{position:fixed;z-index:2147483647;width:248px;
+   font:13.5px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;
+   color:CanvasText;background:color-mix(in srgb, Canvas 82%, transparent);
+   -webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px);
+   border:0.5px solid color-mix(in srgb, CanvasText 16%, transparent);border-radius:12px;
+   box-shadow:0 10px 34px rgba(0,0,0,.22);padding:5px;overflow:hidden}
+ @supports not (background: color-mix(in srgb, Canvas 82%, transparent)){
+   .ds-pop{background:Canvas}}
+ .ds-head{padding:6px 8px 8px}
+ .ds-name{font-weight:600;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ .ds-state{display:flex;align-items:center;gap:5px;margin-top:2px;
+   color:color-mix(in srgb, CanvasText 55%, transparent);font-size:12px}
+ .ds-state.ds-warn{color:#d6362c}
+ @media (prefers-color-scheme:dark){.ds-state.ds-warn{color:#ff6a60}}
+ .ds-sep{height:0.5px;background:color-mix(in srgb, CanvasText 14%, transparent);margin:4px 0}
+ .ds-row{display:flex;align-items:center;gap:9px;width:100%;text-align:left;
+   background:transparent;border:0;cursor:pointer;color:inherit;font:inherit;
+   padding:7px 8px;border-radius:7px}
+ .ds-row:hover{background:color-mix(in srgb, CanvasText 9%, transparent)}
+ .ds-row .ds-t{flex:1;min-width:0}
+ .ds-row .ds-lbl{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ .ds-row .ds-sub{display:block;font-size:11px;color:color-mix(in srgb, CanvasText 50%, transparent)}
+ .ds-row.ds-primary .ds-lbl{color:#0a74e6}
+ @media (prefers-color-scheme:dark){.ds-row.ds-primary .ds-lbl{color:#4a9bff}}
+ .ds-row.ds-danger .ds-lbl{color:#d6362c}
+ @media (prefers-color-scheme:dark){.ds-row.ds-danger .ds-lbl{color:#ff5248}}
+ .ds-mono{font:12px/1.3 ui-monospace,"SF Mono",Menlo,monospace;
+   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ .ds-copy{flex:none;color:color-mix(in srgb, CanvasText 45%, transparent);font-size:14px}
+ .ds-toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);
+   background:color-mix(in srgb, CanvasText 86%, transparent);color:Canvas;
+   padding:7px 14px;border-radius:9px;font:13px -apple-system,system-ui,sans-serif;
+   z-index:2147483647;opacity:0;transition:opacity .15s;pointer-events:none}
+ .ds-toast.ds-show{opacity:1}
+</style>
+<script>
+(function(){
+  if(window.__dropShareInit)return; window.__dropShareInit=1;
+  function esc(s){return String(s==null?"":s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/"/g,"&quot;");}
+  var toastEl=null,tT=null;
+  function toast(m){if(!toastEl){toastEl=document.createElement("div");toastEl.className="ds-toast";document.body.appendChild(toastEl);}toastEl.textContent=m;toastEl.classList.add("ds-show");clearTimeout(tT);tT=setTimeout(function(){toastEl.classList.remove("ds-show");},1500);}
+  function copy(v){try{navigator.clipboard&&navigator.clipboard.writeText(v);}catch(e){} toast("Copied");}
+  var CHIP={A:["🔒","Tailnet only",""],B:["🔑","Password-protected",""],C:["🌐","Public on the internet","ds-warn"]};
+  function linkRow(label,val){return '<button class="ds-row" data-copy="'+esc(val)+'"><span class="ds-t"><span class="ds-lbl">'+esc(label)+'</span><span class="ds-sub ds-mono">'+esc(val)+'</span></span><span class="ds-copy">⧉</span></button>';}
+  function actRow(action,label,cls,sub){return '<button class="ds-row'+(cls?" "+cls:"")+'" data-action="'+action+'"><span class="ds-t"><span class="ds-lbl">'+esc(label)+'</span>'+(sub?'<span class="ds-sub">'+esc(sub)+'</span>':'')+'</span></button>';}
+  function render(info){
+    var c=CHIP[info.state]||CHIP.A;
+    var h='<div class="ds-head"><div class="ds-name">'+esc(info.name)+'</div><div class="ds-state '+c[2]+'">'+c[0]+' <span>'+esc(c[1])+'</span></div></div>';
+    if(info.state==="A"){
+      h+='<div class="ds-sep"></div>'+linkRow("Tailnet link",info.tailnet_url)+'<div class="ds-sep"></div>'
+       +actRow("publish_password","Publish with password","ds-primary")
+       +actRow("publish_public","Publish publicly","","Anyone with the link can open it")
+       +'<div class="ds-sep"></div>'+actRow("delete","Delete link","ds-danger");
+    }else if(info.state==="B"){
+      h+='<div class="ds-sep"></div>'+linkRow("External link",info.external_url);
+      if(info.password_known&&info.password){h+=linkRow("Password",info.password);}
+      else{h+='<div class="ds-row" style="cursor:default"><span class="ds-t"><span class="ds-sub">Password set earlier — rotate to reveal</span></span></div>';}
+      h+=actRow("rotate_password","Rotate password")+'<div class="ds-sep"></div>'
+       +actRow("make_public","Make public","","Removes the password")
+       +actRow("unshare","Stop external sharing")
+       +'<div class="ds-sep"></div>'+linkRow("Tailnet link",info.tailnet_url)
+       +'<div class="ds-sep"></div>'+actRow("delete","Delete link","ds-danger");
+    }else{
+      h+='<div class="ds-sep"></div>'+linkRow("External link",info.external_url)
+       +actRow("enable_password","Add password","ds-primary")
+       +actRow("unshare","Stop external sharing")
+       +'<div class="ds-sep"></div>'+linkRow("Tailnet link",info.tailnet_url)
+       +'<div class="ds-sep"></div>'+actRow("delete","Delete link","ds-danger");
+    }
+    return h;
+  }
+  var pop=null,curId=null,curTrigger=null,confirmDel=false;
+  function close(){if(pop){pop.remove();pop=null;curId=null;curTrigger=null;confirmDel=false;}if(curTrigger)curTrigger.setAttribute("aria-expanded","false");}
+  function place(trigger){var r=trigger.getBoundingClientRect();pop.style.top=(r.bottom+6)+"px";var right=window.innerWidth-r.right;pop.style.right=Math.max(8,right)+"px";}
+  function openFor(trigger){
+    var id=trigger.getAttribute("data-share-trigger");
+    close();curTrigger=trigger;curId=id;confirmDel=false;
+    pop=document.createElement("div");pop.className="ds-pop";pop.setAttribute("role","menu");
+    pop.innerHTML='<div class="ds-head"><div class="ds-sub">…</div></div>';
+    document.body.appendChild(pop);place(trigger);trigger.setAttribute("aria-expanded","true");
+    fetch("/_share/"+encodeURIComponent(id)).then(function(r){return r.json();}).then(function(info){if(pop){pop.innerHTML=render(info);place(trigger);}}).catch(function(){toast("Couldn't load");});
+  }
+  function post(action){
+    fetch("/_share/"+encodeURIComponent(curId),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:action})})
+     .then(function(r){if(r.status===503){toast("External sharing unavailable (no tunnel)");return null;}return r.json();})
+     .then(function(info){if(!info)return;if(info.deleted){var onBar=curTrigger&&curTrigger.closest(".ds-bar");close();if(onBar){var home=document.querySelector(".ds-home");location.href=home?home.getAttribute("href"):"/";}else{location.reload();}return;}if(pop){pop.innerHTML=render(info);if(curTrigger)place(curTrigger);}})
+     .catch(function(){toast("Action failed");});
+  }
+  document.addEventListener("click",function(e){
+    var trig=e.target.closest("[data-share-trigger]");
+    if(trig){e.preventDefault();if(pop&&curTrigger===trig){close();}else{openFor(trig);}return;}
+    if(pop&&!e.target.closest(".ds-pop")){close();return;}
+    var row=e.target.closest(".ds-row");if(!row||!pop)return;
+    if(row.hasAttribute("data-copy")){copy(row.getAttribute("data-copy"));return;}
+    var action=row.getAttribute("data-action");if(!action)return;
+    if(action==="delete"){if(!confirmDel){confirmDel=true;row.querySelector(".ds-lbl").textContent="Confirm delete?";return;}post("delete");return;}
+    post(action);
+  });
+  document.addEventListener("keydown",function(e){if(e.key==="Escape")close();});
+  window.addEventListener("resize",function(){if(pop&&curTrigger)place(curTrigger);});
+})();
+</script>
+'''
+
+
+def _bar(page_id: str) -> str:
+    """The fixed, unobtrusive top bar: '← drop' (to the dashboard) on the left,
+    a Share trigger on the right. The trigger is wired by _SHARE_ASSET."""
     return (
-        '<div style="position:fixed;top:0;left:0;right:0;z-index:2147483647;'
-        'background:#0366d6;color:#fff;font:14px/1.4 system-ui;padding:6px 12px;'
-        'box-shadow:0 1px 4px rgba(0,0,0,.3)">'
-        f'<a href="{html.escape(_dashboard_url())}" style="color:#fff;'
-        'text-decoration:none">← drop</a></div>'
+        '<div class="ds-bar">'
+        f'<a class="ds-home" href="{html.escape(_dashboard_url())}">← drop</a>'
+        f'<button class="ds-share-trigger" type="button" '
+        f'data-share-trigger="{html.escape(page_id)}" aria-haspopup="menu" '
+        'aria-expanded="false">Share</button>'
+        '</div>'
     )
 
 
-def _inject_back_bar(markup: str) -> str:
-    """Insert the '← drop' bar just after <body> (else prepend). Only used for
-    HTML documents when the gallery flag is on."""
+def _inject_back_bar(markup: str, page_id: str) -> str:
+    """Insert the top bar + the Share asset just after <body> (else prepend).
+    Caller only invokes this for tailnet (non-external) HTML requests."""
     import re
-    bar = _back_bar()
+    blob = _bar(page_id) + _SHARE_ASSET
     m = re.search(r"<body[^>]*>", markup, re.IGNORECASE)
-    return markup[:m.end()] + bar + markup[m.end():] if m else bar + markup
+    return markup[:m.end()] + blob + markup[m.end():] if m else blob + markup
 
 
 def _dashboard_response():
@@ -540,7 +661,7 @@ def serve_page(page_id: str, filepath: str):
             markup = target.read_text(encoding="utf-8", errors="replace")
         except OSError:
             abort(404)
-        resp = make_response(_inject_back_bar(markup), 200)
+        resp = make_response(_inject_back_bar(markup, page_id), 200)
         resp.headers["Content-Type"] = "text/html; charset=utf-8"
         return resp
     return send_file(str(target), mimetype=mime)
