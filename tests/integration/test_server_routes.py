@@ -328,6 +328,30 @@ def test_gallery_enumerates_on_tailnet_without_password(client, drop_home, tmp_p
     assert "/p/galtn/" in body
 
 
+def test_share_control_in_gallery_grid(client, drop_home, tmp_path):
+    _mk_static(drop_home, tmp_path, "shg1", is_public=True)
+    _enable_gallery(drop_home)
+    body = client.get("/").data.decode()
+    assert 'data-share-trigger="shg1"' in body
+    assert body.count("drop-share-asset") == 1
+
+
+def test_share_control_in_gallery_list(client, drop_home, tmp_path):
+    _mk_static(drop_home, tmp_path, "shg2", is_public=True)
+    _enable_gallery(drop_home)
+    body = client.get("/?view=list").data.decode()
+    assert 'data-share-trigger="shg2"' in body
+    assert "drop-share-asset" in body
+
+
+def test_share_control_in_plain_list(client, drop_home, tmp_path):
+    # gallery OFF → plain index list still carries the per-page Share control + asset
+    _mk_static(drop_home, tmp_path, "shg3", is_public=True)
+    body = client.get("/").data.decode()
+    assert 'data-share-trigger="shg3"' in body
+    assert "drop-share-asset" in body
+
+
 def test_gallery_404_over_tunnel(client, drop_home, tmp_path):
     # The gallery is still a tailnet-only surface — 404 over the tunnel.
     _mk_static(drop_home, tmp_path, "galext", is_public=True)
