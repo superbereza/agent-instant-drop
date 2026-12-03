@@ -31,6 +31,9 @@ drop add ./bin --run "app --port 7777" --port 7777   # publish a running app + b
 drop list                               # list published pages
 drop gallery on                         # dashboard becomes a preview grid of all links (list/preview toggle)
 drop index-path --random                # move the dashboard off / to a secret path (/ → 404)
+# Share menu (on the page bar + gallery cards + list rows): copy links, publish
+# externally with/without a password, show & copy the password, close sharing,
+# delete — tailnet-only, no CLI needed. Drives /_share/<id>.
 drop logs <name>                        # tail an app's log
 drop stop <name>                        # stop one running app
 drop remove <id>                        # remove a page
