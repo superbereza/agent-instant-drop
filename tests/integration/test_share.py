@@ -136,3 +136,19 @@ def test_publish_without_tunnel_503_no_mutation(client, drop_home, tmp_path, mon
 def test_share_post_404_over_tunnel(client, drop_home, tmp_path):
     _mk(drop_home, tmp_path, "p8")
     assert _post(client, "p8", "publish_public", hdr=_TUNNEL_HDR).status_code == 404
+
+
+# ---- delete action (Task 5) ----
+
+def test_delete_removes_page(client, drop_home, tmp_path):
+    _mk(drop_home, tmp_path, "d1")
+    r = _post(client, "d1", "delete")
+    assert r.status_code == 200 and r.json.get("deleted") is True
+    assert client.get("/_share/d1").status_code == 404
+    assert client.get("/p/d1/").status_code == 404
+
+
+def test_delete_404_over_tunnel_keeps_page(client, drop_home, tmp_path):
+    _mk(drop_home, tmp_path, "d2")
+    assert _post(client, "d2", "delete", hdr=_TUNNEL_HDR).status_code == 404
+    assert storage.get_page("d2") is not None
