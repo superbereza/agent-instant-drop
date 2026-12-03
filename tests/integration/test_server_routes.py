@@ -394,6 +394,30 @@ def test_back_bar_suppressed_per_page(client, drop_home, tmp_path):
     assert "<p>content</p>" in body
 
 
+def test_share_control_on_page_bar(client, drop_home, tmp_path):
+    # Tailnet GET of an HTML page carries the Share trigger + asset wired to /_share.
+    src = tmp_path / "pg.html"
+    src.write_text("<html><body><p>content</p></body></html>")
+    storage.add_page(storage.Page(page_id="shbar", source=src, type="static",
+                                  name="pg", is_public=True))
+    body = client.get("/p/shbar/pg/").data.decode()
+    assert 'data-share-trigger="shbar"' in body
+    assert ">Share<" in body
+    assert "/_share/" in body
+    assert "drop-share-asset" in body            # the injected CSS+JS asset marker
+
+
+def test_share_control_absent_over_tunnel(client, drop_home, tmp_path):
+    src = tmp_path / "pg2.html"
+    src.write_text("<html><body><p>content</p></body></html>")
+    storage.add_page(storage.Page(page_id="shbar2", source=src, type="static",
+                                  name="pg2", is_public=True))
+    body = client.get("/p/shbar2/pg2/", headers=_TUNNEL_HDR).data.decode()
+    assert "data-share-trigger" not in body
+    assert "drop-share-asset" not in body
+    assert "<p>content</p>" in body
+
+
 def test_back_bar_not_injected_over_tunnel(client, drop_home, tmp_path):
     # A page shared out (public) stays clean over the tunnel: no '← drop' bar,
     # since the dashboard is 404 externally anyway.
