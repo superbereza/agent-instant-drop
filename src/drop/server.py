@@ -307,6 +307,79 @@ def index_secret(idx_token: str):
     return _dashboard_response()
 
 
+# ---- Share control (tailnet-only) ----
+
+def _external_base() -> str | None:
+    """Public cloudflared tunnel base URL (for external shares), or None.
+    Reads tunnel.json (drop start) then logs/static.tunnel.log (systemd)."""
+    import json
+    from .lifecycle.tunnel import _URL_PATTERN
+    base = Path(os.environ.get("DROP_HOME") or Path.home() / ".drop")
+    tj = base / "tunnel.json"
+    if tj.exists():
+        try:
+            url = json.loads(tj.read_text()).get("url", "").strip()
+            if url:
+                return url.rstrip("/")
+        except (OSError, json.JSONDecodeError):
+            pass
+    log = base / "logs" / "static.tunnel.log"
+    if log.exists():
+        try:
+            urls = _URL_PATTERN.findall(log.read_text(errors="replace"))
+            if urls:
+                return urls[-1].rstrip("/")
+        except OSError:
+            pass
+    return None
+
+
+def _page_suffix(page_id: str, page) -> str:
+    return f"/p/{page_id}/{page.name}/" if page.name else f"/p/{page_id}/"
+
+
+def _page_state(page) -> str:
+    """'A' tailnet-only · 'B' password · 'C' public."""
+    if page.password_hash:
+        return "B"
+    if page.is_public:
+        return "C"
+    return "A"
+
+
+def _share_info(page_id: str, page) -> dict:
+    """State for the Share menu. tailnet_url is built from the current request
+    (the endpoint is tailnet-only). external_url/password only when published;
+    the raw password is revealed only when stored (legacy rows report
+    password_known=false)."""
+    suffix = _page_suffix(page_id, page)
+    state = _page_state(page)
+    info = {
+        "state": state,
+        "name": page.name or page_id,
+        "tailnet_url": request.host_url.rstrip("/") + suffix,
+        "password_known": bool(page.password),
+    }
+    if state in ("B", "C"):
+        base = _external_base()
+        info["external_url"] = (base + suffix) if base else ""
+    if state == "B" and page.password:
+        info["password"] = page.password
+    return info
+
+
+@app.route("/_share/<page_id>")
+def share_info(page_id: str):
+    if _request_is_external():
+        abort(404)
+    page = storage.get_page(page_id)
+    if page is None or page.type != "static":
+        abort(404)
+    resp = make_response(_share_info(page_id, page), 200)
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
 # ---- Page serving ----
 
 _LOGIN_FORM = """\
