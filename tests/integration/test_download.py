@@ -54,6 +54,18 @@ def test_download_folder_streams_zip(client, drop_home, tmp_path):
     assert names == {"index.html", "assets/a.css"}
 
 
+def test_download_folder_cyrillic_name_header_is_latin1_safe(client, drop_home, tmp_path):
+    # Werkzeug encodes header values as latin-1 at socket write; a hand-built
+    # Content-Disposition with a raw Cyrillic name would 500 on the real server
+    # (the test client masks it by storing the str un-encoded).
+    _folder_page(tmp_path, "cyr", name="отчёт")
+    r = client.get("/_download/cyr")
+    assert r.status_code == 200
+    cd = r.headers["Content-Disposition"]
+    cd.encode("latin-1")               # must not raise
+    assert "filename*=" in cd          # RFC 5987 extended name for the non-ascii name
+
+
 def test_download_app_404(client, drop_home, tmp_path):
     _app_page(tmp_path, "app1")
     assert client.get("/_download/app1").status_code == 404

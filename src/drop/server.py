@@ -796,11 +796,11 @@ def download_page(page_id: str):
             return resp
     src = page.source
     if src.is_dir():
-        fname = (page.name or page_id) + ".zip"
-        resp = make_response(_zip_folder(page), 200)
-        resp.headers["Content-Type"] = "application/zip"
-        resp.headers["Content-Disposition"] = f'attachment; filename="{fname}"'
-        return resp
+        # send_file handles RFC 5987 encoding + quoting of a non-ascii / quote-bearing
+        # name (a hand-built Content-Disposition would 500 under werkzeug's latin-1
+        # header encoding, e.g. a Cyrillic folder name).
+        return send_file(io.BytesIO(_zip_folder(page)), mimetype="application/zip",
+                         as_attachment=True, download_name=f"{page.name or page_id}.zip")
     if not src.is_file():
         abort(404)
     return send_file(str(src), as_attachment=True, download_name=src.name)
