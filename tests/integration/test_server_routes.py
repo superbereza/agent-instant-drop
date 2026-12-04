@@ -426,7 +426,7 @@ def test_share_control_on_page_bar(client, drop_home, tmp_path):
                                   name="pg", is_public=True))
     body = client.get("/p/shbar/pg/").data.decode()
     assert 'data-share-trigger="shbar"' in body
-    assert ">Share<" in body
+    assert 'title="Share"' in body               # icon trigger (square+up-arrow)
     assert "/_share/" in body
     assert "drop-share-asset" in body            # the injected CSS+JS asset marker
 
@@ -483,3 +483,35 @@ def test_back_bar_not_injected_into_non_html(client, drop_home, tmp_path):
     body = client.get("/p/bbjson/d/").data.decode()
     assert "← drop" not in body
     assert '{"a":1}' in body
+
+
+# Share + Download icons (Task 3)
+
+def test_bar_has_share_and_download_icons(client, drop_home, tmp_path):
+    src = tmp_path / "pg.html"
+    src.write_text("<html><body><h1>hi</h1></body></html>")
+    storage.add_page(storage.Page(page_id="pg", source=src, type="static"))
+    body = client.get("/p/pg/").get_data(as_text=True)
+    assert 'href="/_download/pg"' in body
+    assert "M6 11v8" in body                      # share icon path present
+    assert body.index("/_download/pg") < body.index('data-share-trigger="pg"')
+
+
+def test_gallery_list_download_only_for_static(client, drop_home, tmp_path):
+    s = tmp_path / "s.html"
+    s.write_text("<h1>s</h1>")
+    storage.add_page(storage.Page(page_id="stat", source=s, type="static"))
+    storage.add_page(storage.Page(
+        page_id="app1", source=tmp_path / "app1", type="app", run_cmd="sleep 1"))
+    body = client.get("/?view=list").get_data(as_text=True)
+    assert 'href="/_download/stat"' in body
+    assert 'href="/_download/app1"' not in body    # apps have no download
+
+
+def test_gallery_cards_have_download_and_share(client, drop_home, tmp_path):
+    s = tmp_path / "s.html"
+    s.write_text("<h1>s</h1>")
+    storage.add_page(storage.Page(page_id="stat", source=s, type="static"))
+    body = client.get("/?view=preview").get_data(as_text=True)
+    assert 'href="/_download/stat"' in body
+    assert 'data-share-trigger="stat"' in body
