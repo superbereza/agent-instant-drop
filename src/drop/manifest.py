@@ -68,6 +68,27 @@ def matches_manifest(relative_path: str, patterns: list[str]) -> bool:
     return False
 
 
+def iter_published(directory: Path) -> list[str]:
+    """Sorted POSIX relative paths of files under `directory` that the manifest
+    publishes (env files and the manifest file itself excluded). Empty when the
+    directory has no `.drop-publish` manifest. Used to build a folder download zip.
+    """
+    patterns = load_manifest(directory)
+    if patterns is None:
+        return []
+    out: list[str] = []
+    for path in directory.rglob("*"):
+        if not path.is_file():
+            continue
+        name = path.name
+        if name == MANIFEST_FILE or is_env_file(name):
+            continue
+        rel = path.relative_to(directory).as_posix()
+        if matches_manifest(rel, patterns):
+            out.append(rel)
+    return sorted(out)
+
+
 def safe_path(base: Path, requested: str, manifest: list[str] | None = None) -> Path | None:
     """Resolve `requested` under `base`, returning None for any unsafe path.
 
