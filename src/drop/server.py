@@ -136,7 +136,8 @@ def _dashboard_url() -> str:
 _INDEX_TEMPLATE = """\
 <!doctype html>
 <html><head><meta charset="utf-8"><title>drop</title>
-<style>body{{font-family:system-ui;padding:2em}}a{{color:#0366d6}}
+<style>html{{color-scheme:light dark}}
+ body{{font-family:system-ui;padding:2em;background:Canvas;color:CanvasText}}a{{color:CanvasText}}
  .dhd{{display:flex;align-items:center;justify-content:space-between;gap:1em;margin:0 0 1em}}
  .dhd h1{{margin:0}}
  .seg{{display:inline-flex;background:color-mix(in srgb, CanvasText 8%, transparent);border-radius:8px;padding:2px}}
@@ -153,8 +154,9 @@ _GALLERY_TEMPLATE = """\
 <!doctype html>
 <html><head><meta charset="utf-8"><title>drop</title>
 <style>
- body{{font-family:system-ui;margin:0;padding:1.5em 2em}}
- a{{color:#0366d6}}
+ html{{color-scheme:light dark}}
+ body{{font-family:system-ui;margin:0;padding:1.5em 2em;background:Canvas;color:CanvasText}}
+ a{{color:CanvasText}}
  h1{{margin:0}}
  .dhd{{display:flex;align-items:center;justify-content:space-between;gap:1em;margin:0 0 1.2em}}
  .controls{{display:flex;gap:8px}}
@@ -163,13 +165,13 @@ _GALLERY_TEMPLATE = """\
  .seg a.on{{background:Canvas;color:CanvasText;box-shadow:0 1px 2px rgba(0,0,0,.14)}}
  ul{{line-height:1.7}}
  .grid{{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:1.2em}}
- .card{{border:1px solid #d0d7de;border-radius:10px;overflow:hidden;background:#fff}}
- .card .head{{padding:.6em .8em;border-bottom:1px solid #eaeef2}}
+ .card{{border:1px solid color-mix(in srgb, CanvasText 16%, transparent);border-radius:10px;overflow:hidden;background:Canvas}}
+ .card .head{{padding:.6em .8em;border-bottom:1px solid color-mix(in srgb, CanvasText 11%, transparent)}}
  .card .head .name{{font-weight:600}}
- .card .head .desc{{color:#57606a;font-size:.88em}}
- .thumb{{position:relative;height:220px;background:#f6f8fa}}
+ .card .head .desc{{color:color-mix(in srgb, CanvasText 55%, transparent);font-size:.88em}}
+ .thumb{{position:relative;height:220px;background:color-mix(in srgb, CanvasText 5%, transparent)}}
  .thumb iframe{{position:absolute;top:0;left:0;width:200%;height:440px;border:0;
-   transform:scale(.5);transform-origin:0 0;background:#fff}}
+   transform:scale(.5);transform-origin:0 0;background:Canvas}}
  .thumb a.open{{position:absolute;inset:0;z-index:2}}
 </style>
 </head><body>
@@ -290,53 +292,56 @@ def _render_gallery(pages, view: str, sort: str = "desc") -> str:
 
 _SHARE_ASSET = r'''<!--drop-share-asset-->
 <style>
+ /* --ds-ink / --ds-bg default to the browser theme (system colors); the init
+    JS overrides them on <html> to the host page's sampled bg + a contrasting
+    ink (#000/#fff) when the page has a solid background. */
  .ds-bar{position:fixed;top:0;left:0;right:0;z-index:2147483646;display:flex;
    align-items:center;justify-content:space-between;gap:1em;padding:6px 12px;
    font:13.5px/1.4 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;
-   background:color-mix(in srgb, Canvas 72%, transparent);
+   background:color-mix(in srgb, var(--ds-bg,Canvas) 72%, transparent);
    -webkit-backdrop-filter:saturate(180%) blur(14px);backdrop-filter:saturate(180%) blur(14px);
-   border-bottom:0.5px solid color-mix(in srgb, CanvasText 18%, transparent);color:CanvasText}
- @supports not (background: color-mix(in srgb, Canvas 72%, transparent)){
+   border-bottom:0.5px solid color-mix(in srgb, var(--ds-ink,CanvasText) 18%, transparent);color:var(--ds-ink,CanvasText)}
+ @supports not (background: color-mix(in srgb, red 50%, transparent)){
    .ds-bar{background:rgba(245,245,247,.9)}}
- .ds-bar a.ds-home{color:color-mix(in srgb, CanvasText 60%, transparent);text-decoration:none}
- .ds-bar a.ds-home:hover{color:CanvasText}
+ .ds-bar a.ds-home{color:color-mix(in srgb, var(--ds-ink,CanvasText) 60%, transparent);text-decoration:none}
+ .ds-bar a.ds-home:hover{color:var(--ds-ink,CanvasText)}
  .ds-acts{display:inline-flex;align-items:center;gap:2px}
  .ds-share-trigger,.ds-download{display:inline-flex;align-items:center;justify-content:center;
    width:30px;height:30px;padding:0;border-radius:8px;cursor:pointer;background:transparent;
-   border:0;text-decoration:none;color:color-mix(in srgb, CanvasText 60%, transparent)}
+   border:0;text-decoration:none;color:color-mix(in srgb, var(--ds-ink,CanvasText) 60%, transparent)}
  .ds-share-trigger svg,.ds-download svg{width:17px;height:17px}
- .ds-share-trigger:hover,.ds-download:hover{color:CanvasText;background:color-mix(in srgb, CanvasText 8%, transparent)}
+ .ds-share-trigger:hover,.ds-download:hover{color:var(--ds-ink,CanvasText);background:color-mix(in srgb, var(--ds-ink,CanvasText) 8%, transparent)}
  .ds-pop{position:fixed;z-index:2147483647;width:248px;
    font:13.5px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;
-   color:CanvasText;background:color-mix(in srgb, Canvas 82%, transparent);
+   color:var(--ds-ink,CanvasText);background:color-mix(in srgb, var(--ds-bg,Canvas) 90%, transparent);
    -webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px);
-   border:0.5px solid color-mix(in srgb, CanvasText 16%, transparent);border-radius:12px;
+   border:0.5px solid color-mix(in srgb, var(--ds-ink,CanvasText) 16%, transparent);border-radius:12px;
    box-shadow:0 10px 34px rgba(0,0,0,.22);padding:5px;overflow:hidden}
- @supports not (background: color-mix(in srgb, Canvas 82%, transparent)){
-   .ds-pop{background:Canvas}}
+ @supports not (background: color-mix(in srgb, red 50%, transparent)){
+   .ds-pop{background:var(--ds-bg,Canvas)}}
  .ds-head{padding:6px 8px 8px}
  .ds-name{font-weight:600;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
  .ds-state{display:flex;align-items:center;gap:5px;margin-top:2px;
-   color:color-mix(in srgb, CanvasText 55%, transparent);font-size:12px}
+   color:color-mix(in srgb, var(--ds-ink,CanvasText) 55%, transparent);font-size:12px}
  .ds-state.ds-warn{color:#d6362c}
  @media (prefers-color-scheme:dark){.ds-state.ds-warn{color:#ff6a60}}
- .ds-sep{height:0.5px;background:color-mix(in srgb, CanvasText 14%, transparent);margin:4px 0}
+ .ds-sep{height:0.5px;background:color-mix(in srgb, var(--ds-ink,CanvasText) 14%, transparent);margin:4px 0}
  .ds-row{display:flex;align-items:center;gap:9px;width:100%;text-align:left;
    background:transparent;border:0;cursor:pointer;color:inherit;font:inherit;
    padding:7px 8px;border-radius:7px}
- .ds-row:hover{background:color-mix(in srgb, CanvasText 9%, transparent)}
+ .ds-row:hover{background:color-mix(in srgb, var(--ds-ink,CanvasText) 9%, transparent)}
  .ds-row .ds-t{flex:1;min-width:0}
  .ds-row .ds-lbl{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
- .ds-row .ds-sub{display:block;font-size:11px;color:color-mix(in srgb, CanvasText 50%, transparent)}
+ .ds-row .ds-sub{display:block;font-size:11px;color:color-mix(in srgb, var(--ds-ink,CanvasText) 50%, transparent)}
  .ds-row.ds-primary .ds-lbl{color:#0a74e6}
  @media (prefers-color-scheme:dark){.ds-row.ds-primary .ds-lbl{color:#4a9bff}}
  .ds-row.ds-danger .ds-lbl{color:#d6362c}
  @media (prefers-color-scheme:dark){.ds-row.ds-danger .ds-lbl{color:#ff5248}}
  .ds-mono{font:12px/1.3 ui-monospace,"SF Mono",Menlo,monospace;
    white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
- .ds-copy{flex:none;color:color-mix(in srgb, CanvasText 45%, transparent);font-size:14px}
+ .ds-copy{flex:none;color:color-mix(in srgb, var(--ds-ink,CanvasText) 45%, transparent);font-size:14px}
  .ds-toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);
-   background:color-mix(in srgb, CanvasText 86%, transparent);color:Canvas;
+   background:color-mix(in srgb, var(--ds-ink,CanvasText) 86%, transparent);color:var(--ds-bg,Canvas);
    padding:7px 14px;border-radius:9px;font:13px -apple-system,system-ui,sans-serif;
    z-index:2147483647;opacity:0;transition:opacity .15s;pointer-events:none}
  .ds-toast.ds-show{opacity:1}
@@ -344,6 +349,15 @@ _SHARE_ASSET = r'''<!--drop-share-asset-->
 <script>
 (function(){
   if(window.__dropShareInit)return; window.__dropShareInit=1;
+  // Theme: sample the host page's solid background and pick a contrasting ink
+  // (#000/#fff). Leaves the vars unset — falling back to the browser theme —
+  // when the page has no solid background (transparent / image / gradient).
+  function dsLum(r,g,b){var a=[r,g,b].map(function(v){v/=255;return v<=0.03928?v/12.92:Math.pow((v+0.055)/1.055,2.4);});return 0.2126*a[0]+0.7152*a[1]+0.0722*a[2];}
+  function dsContrast(a,b){return (Math.max(a,b)+0.05)/(Math.min(a,b)+0.05);}
+  function dsParse(s){var m=s&&s.match(/rgba?\(([^)]+)\)/);if(!m)return null;var p=m[1].split(",").map(parseFloat);if(p.length>=4&&p[3]===0)return null;return [p[0],p[1],p[2]];}
+  function dsSolidBg(){for(var el=document.body;el;el=el.parentElement){var c=dsParse(getComputedStyle(el).backgroundColor);if(c)return c;}return null;}
+  function dsApplyTheme(){var c=dsSolidBg();if(!c)return;var L=dsLum(c[0],c[1],c[2]);var ink=dsContrast(L,0)>=dsContrast(L,1)?"#000":"#fff";var de=document.documentElement;de.style.setProperty("--ds-ink",ink);de.style.setProperty("--ds-bg","rgb("+c[0]+","+c[1]+","+c[2]+")");}
+  dsApplyTheme();
   function esc(s){return String(s==null?"":s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/"/g,"&quot;");}
   var toastEl=null,tT=null;
   function toast(m){if(!toastEl){toastEl=document.createElement("div");toastEl.className="ds-toast";document.body.appendChild(toastEl);}toastEl.textContent=m;toastEl.classList.add("ds-show");clearTimeout(tT);tT=setTimeout(function(){toastEl.classList.remove("ds-show");},1500);}

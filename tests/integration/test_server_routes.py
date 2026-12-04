@@ -557,3 +557,32 @@ def test_sort_control_links_preserve_view(client, drop_home, tmp_path):
     _three_dated(tmp_path)
     body = client.get("/?view=list").get_data(as_text=True)
     assert "sort=asc" in body and "view=list" in body
+
+
+# Dark theme (Task 5)
+
+def test_dashboard_follows_browser_theme(client, drop_home, tmp_path):
+    (drop_home / "gallery.on").touch()
+    s = tmp_path / "s.html"
+    s.write_text("<h1>s</h1>")
+    storage.add_page(storage.Page(page_id="t", source=s, type="static"))
+    body = client.get("/?view=preview").get_data(as_text=True)
+    assert "color-scheme" in body and "light dark" in body
+    assert "Canvas" in body                       # system colors in use
+    assert "background:#fff" not in body          # no hardcoded light surface
+
+
+def test_dashboard_toggles_have_no_blue(client, drop_home, tmp_path):
+    s = tmp_path / "s.html"
+    s.write_text("<h1>s</h1>")
+    storage.add_page(storage.Page(page_id="t", source=s, type="static"))
+    body = client.get("/?view=list").get_data(as_text=True)
+    assert "#0366d6" not in body                   # old toggle/link blue gone
+
+
+def test_share_asset_has_theme_sampling(client, drop_home, tmp_path):
+    src = tmp_path / "pg.html"
+    src.write_text("<html><body><p>c</p></body></html>")
+    storage.add_page(storage.Page(page_id="pg", source=src, type="static"))
+    body = client.get("/p/pg/").get_data(as_text=True)
+    assert "--ds-ink" in body and "getComputedStyle" in body
