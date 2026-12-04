@@ -136,9 +136,15 @@ def _dashboard_url() -> str:
 _INDEX_TEMPLATE = """\
 <!doctype html>
 <html><head><meta charset="utf-8"><title>drop</title>
-<style>body{{font-family:system-ui;padding:2em}}a{{color:#0366d6}}</style>
+<style>body{{font-family:system-ui;padding:2em}}a{{color:#0366d6}}
+ .dhd{{display:flex;align-items:center;justify-content:space-between;gap:1em;margin:0 0 1em}}
+ .dhd h1{{margin:0}}
+ .seg{{display:inline-flex;background:color-mix(in srgb, CanvasText 8%, transparent);border-radius:8px;padding:2px}}
+ .seg a{{text-decoration:none;font-size:12.5px;padding:3px 11px;border-radius:6px;color:color-mix(in srgb, CanvasText 62%, transparent)}}
+ .seg a.on{{background:Canvas;color:CanvasText;box-shadow:0 1px 2px rgba(0,0,0,.14)}}
+</style>
 </head><body>
-<h1>drop</h1>
+<div class="dhd"><h1>drop</h1><div class="controls">{controls}</div></div>
 {listing}
 </body></html>
 """
@@ -149,10 +155,12 @@ _GALLERY_TEMPLATE = """\
 <style>
  body{{font-family:system-ui;margin:0;padding:1.5em 2em}}
  a{{color:#0366d6}}
- h1{{margin:0 0 .2em}}
- .toggle{{margin:.5em 0 1.2em;font-size:.95em}}
- .toggle a{{text-decoration:none;padding:.25em .7em;border:1px solid #d0d7de;border-radius:6px;margin-right:.4em}}
- .toggle a.on{{background:#0366d6;color:#fff;border-color:#0366d6}}
+ h1{{margin:0}}
+ .dhd{{display:flex;align-items:center;justify-content:space-between;gap:1em;margin:0 0 1.2em}}
+ .controls{{display:flex;gap:8px}}
+ .seg{{display:inline-flex;background:color-mix(in srgb, CanvasText 8%, transparent);border-radius:8px;padding:2px}}
+ .seg a{{text-decoration:none;font-size:12.5px;padding:3px 11px;border-radius:6px;color:color-mix(in srgb, CanvasText 62%, transparent)}}
+ .seg a.on{{background:Canvas;color:CanvasText;box-shadow:0 1px 2px rgba(0,0,0,.14)}}
  ul{{line-height:1.7}}
  .grid{{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:1.2em}}
  .card{{border:1px solid #d0d7de;border-radius:10px;overflow:hidden;background:#fff}}
@@ -165,8 +173,7 @@ _GALLERY_TEMPLATE = """\
  .thumb a.open{{position:absolute;inset:0;z-index:2}}
 </style>
 </head><body>
-<h1>drop</h1>
-<div class="toggle">{toggle}</div>
+<div class="dhd"><h1>drop</h1><div class="controls">{controls}</div></div>
 {body}
 </body></html>
 """
@@ -206,6 +213,26 @@ def _acts(pid: str, is_static: bool) -> str:
     return f'<span class="ds-acts">{dl}{_share_trigger(pid)}</span>'
 
 
+def _sorted_pages(pages: dict, sort: str) -> dict:
+    """Order pages by created_at — newest first (desc) unless sort=='asc'."""
+    items = sorted(pages.items(), key=lambda kv: kv[1].created_at, reverse=(sort != "asc"))
+    return dict(items)
+
+
+def _seg_link(active: bool, href: str, text: str) -> str:
+    cls = ' class="on"' if active else ""
+    return f'<a href="{html.escape(href)}"{cls}>{text}</a>'
+
+
+def _sort_control(sort: str, view: str | None) -> str:
+    """Newest|Oldest segmented control; links preserve the current view."""
+    vq = f"view={view}&" if view else ""
+    return ('<div class="seg">'
+            + _seg_link(sort != "asc", f"?{vq}sort=desc", "Newest")
+            + _seg_link(sort == "asc", f"?{vq}sort=asc", "Oldest")
+            + "</div>")
+
+
 def _list_items(pages) -> str:
     items = []
     for pid, page in pages.items():
@@ -222,17 +249,19 @@ def _list_items(pages) -> str:
     return "<ul>" + "".join(items) + "</ul>"
 
 
-def _render_gallery(pages, view: str) -> str:
+def _render_gallery(pages, view: str, sort: str = "desc") -> str:
     """The `/` dashboard with a list/preview toggle. Preview = a grid of cards,
     each a lazy iframe of the real page (so it stays current) under a clickable
     title. Tailnet-only pages embed fine here (dashboard is served on the same
     tailnet origin); over the public tunnel they 404 as usual, so their iframe
     just shows empty — nothing leaks."""
     view = "list" if view == "list" else "preview"
-    def tog(v, text):
+    sort = "asc" if sort == "asc" else "desc"
+    def vlink(v, text):
         cls = ' class="on"' if v == view else ""
-        return f'<a href="?view={v}"{cls}>{text}</a>'
-    toggle = tog("preview", "Preview") + tog("list", "List")
+        return f'<a href="?sort={sort}&view={v}"{cls}>{text}</a>'
+    view_ctl = f'<div class="seg">{vlink("preview", "Preview")}{vlink("list", "List")}</div>'
+    controls = _sort_control(sort, view) + view_ctl
     if not pages:
         body = "<p>No pages published.</p>"
     elif view == "list":
@@ -256,7 +285,7 @@ def _render_gallery(pages, view: str) -> str:
                 "</div>"
             )
         body = '<div class="grid">' + "".join(cards) + "</div>"
-    return _GALLERY_TEMPLATE.format(toggle=toggle, body=body)
+    return _GALLERY_TEMPLATE.format(controls=controls, body=body)
 
 
 _SHARE_ASSET = r'''<!--drop-share-asset-->
@@ -441,11 +470,13 @@ def _dashboard_response():
         resp.headers["Cache-Control"] = "no-store"
         return resp
 
-    pages = storage.list_pages()
+    sort = "asc" if request.args.get("sort") == "asc" else "desc"
+    pages = _sorted_pages(storage.list_pages(), sort)
     if _gallery_enabled():
-        body = _render_gallery(pages, request.args.get("view", "preview"))
+        body = _render_gallery(pages, request.args.get("view", "preview"), sort)
     else:
         body = _INDEX_TEMPLATE.format(
+            controls=_sort_control(sort, None),
             listing=_list_items(pages) if pages else "<p>No pages published.</p>")
     # The dashboard is tailnet-only (404 over the tunnel), so the Share asset is
     # safe to include here; it wires every per-page Share trigger on this page.
