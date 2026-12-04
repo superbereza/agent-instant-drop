@@ -160,3 +160,30 @@ def test_safe_path_respects_manifest_allow(tmp_path):
 def test_safe_path_respects_manifest_deny(tmp_path):
     (tmp_path / "secret.json").write_text("{}")
     assert manifest.safe_path(tmp_path, "secret.json", manifest=["*.html"]) is None
+
+
+# iter_published — enumerate a folder's published files (for the download zip)
+
+def test_iter_published_lists_manifest_matched_files(tmp_path):
+    (tmp_path / "index.html").write_text("x")
+    (tmp_path / "assets").mkdir()
+    (tmp_path / "assets" / "a.css").write_text("x")
+    (tmp_path / ".drop-publish").write_text("index.html\nassets/**\n")
+    assert manifest.iter_published(tmp_path) == ["assets/a.css", "index.html"]
+
+
+def test_iter_published_excludes_env_and_unlisted(tmp_path):
+    (tmp_path / "index.html").write_text("x")
+    (tmp_path / "secret.txt").write_text("x")
+    (tmp_path / ".env").write_text("x")
+    (tmp_path / ".drop-publish").write_text("**\n")  # would match everything
+    got = manifest.iter_published(tmp_path)
+    assert "index.html" in got
+    assert "secret.txt" in got       # ** matches it
+    assert ".env" not in got         # env file always blocked
+    assert ".drop-publish" not in got  # the manifest file itself is not content
+
+
+def test_iter_published_no_manifest_returns_empty(tmp_path):
+    (tmp_path / "index.html").write_text("x")
+    assert manifest.iter_published(tmp_path) == []
