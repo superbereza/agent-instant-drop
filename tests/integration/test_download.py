@@ -1,0 +1,76 @@
+"""Integration tests for GET /_download/<id> (file → attachment, folder → zip)."""
+
+import io
+import zipfile
+
+import pytest
+
+from drop import storage, server, auth
+
+
+@pytest.fixture
+def client(drop_home):
+    server.app.config["TESTING"] = True
+    return server.app.test_client()
+
+
+_TUNNEL_HDR = {"CF-Connecting-IP": "203.0.113.7", "CF-Ray": "abc-DFW"}
+
+
+def _file_page(tmp_path, pid, body="<h1>hello</h1>", **kw):
+    src = tmp_path / f"{pid}.html"
+    src.write_text(body)
+    storage.add_page(storage.Page(page_id=pid, source=src, type="static", **kw))
+
+
+def _folder_page(tmp_path, pid, **kw):
+    d = tmp_path / pid
+    (d / "assets").mkdir(parents=True)
+    (d / "index.html").write_text("<h1>idx</h1>")
+    (d / "assets" / "a.css").write_text("body{}")
+    (d / ".drop-publish").write_text("index.html\nassets/**\n")
+    storage.add_page(storage.Page(page_id=pid, source=d, type="static", **kw))
+
+
+def _app_page(tmp_path, pid, **kw):
+    storage.add_page(storage.Page(
+        page_id=pid, source=tmp_path / pid, type="app", run_cmd="sleep 1", **kw))
+
+
+def test_download_single_file_as_attachment(client, drop_home, tmp_path):
+    _file_page(tmp_path, "f1", body="<h1>hello</h1>")
+    r = client.get("/_download/f1")
+    assert r.status_code == 200
+    assert r.headers["Content-Disposition"].startswith("attachment")
+    assert b"<h1>hello</h1>" in r.data
+
+
+def test_download_folder_streams_zip(client, drop_home, tmp_path):
+    _folder_page(tmp_path, "fold")
+    r = client.get("/_download/fold")
+    assert r.status_code == 200
+    assert r.headers["Content-Type"] == "application/zip"
+    names = set(zipfile.ZipFile(io.BytesIO(r.data)).namelist())
+    assert names == {"index.html", "assets/a.css"}
+
+
+def test_download_app_404(client, drop_home, tmp_path):
+    _app_page(tmp_path, "app1")
+    assert client.get("/_download/app1").status_code == 404
+
+
+def test_download_unknown_404(client, drop_home):
+    assert client.get("/_download/nope").status_code == 404
+
+
+def test_download_tailnet_only_404_over_tunnel(client, drop_home, tmp_path):
+    _file_page(tmp_path, "t1")                       # no pw, not public → tailnet-only
+    assert client.get("/_download/t1", headers=_TUNNEL_HDR).status_code == 404
+
+
+def test_download_password_page_requires_cookie(client, drop_home, tmp_path):
+    _file_page(tmp_path, "p1", password_hash=auth.hash_password("pw"), password="pw")
+    assert client.get("/_download/p1").status_code == 401       # no cookie
+    client.set_cookie("drop_auth_p1", auth.hash_password("pw"))
+    r = client.get("/_download/p1")
+    assert r.status_code == 200 and b"hello" in r.data
