@@ -509,9 +509,51 @@ def test_gallery_list_download_only_for_static(client, drop_home, tmp_path):
 
 
 def test_gallery_cards_have_download_and_share(client, drop_home, tmp_path):
+    (drop_home / "gallery.on").touch()
     s = tmp_path / "s.html"
     s.write_text("<h1>s</h1>")
     storage.add_page(storage.Page(page_id="stat", source=s, type="static"))
     body = client.get("/?view=preview").get_data(as_text=True)
+    assert "<iframe" in body                      # really the preview grid
     assert 'href="/_download/stat"' in body
     assert 'data-share-trigger="stat"' in body
+
+
+# Date sort (Task 4)
+
+def _dated(tmp_path, pid, ts):
+    s = tmp_path / f"{pid}.html"
+    s.write_text("x")
+    storage.add_page(storage.Page(page_id=pid, source=s, type="static", created_at=ts))
+
+
+def _three_dated(tmp_path):
+    _dated(tmp_path, "old", "2026-01-01T00:00:00+00:00")
+    _dated(tmp_path, "mid", "2026-06-01T00:00:00+00:00")
+    _dated(tmp_path, "new", "2026-12-01T00:00:00+00:00")
+
+
+def test_sort_desc_is_default_newest_first(client, drop_home, tmp_path):
+    _three_dated(tmp_path)
+    body = client.get("/").get_data(as_text=True)
+    assert body.index("/p/new/") < body.index("/p/mid/") < body.index("/p/old/")
+
+
+def test_sort_asc_oldest_first(client, drop_home, tmp_path):
+    _three_dated(tmp_path)
+    body = client.get("/?sort=asc").get_data(as_text=True)
+    assert body.index("/p/old/") < body.index("/p/mid/") < body.index("/p/new/")
+
+
+def test_sort_applies_in_gallery(client, drop_home, tmp_path):
+    (drop_home / "gallery.on").touch()
+    _three_dated(tmp_path)
+    body = client.get("/?view=preview&sort=asc").get_data(as_text=True)
+    assert body.index("/p/old/") < body.index("/p/new/")
+
+
+def test_sort_control_links_preserve_view(client, drop_home, tmp_path):
+    (drop_home / "gallery.on").touch()
+    _three_dated(tmp_path)
+    body = client.get("/?view=list").get_data(as_text=True)
+    assert "sort=asc" in body and "view=list" in body
