@@ -101,6 +101,14 @@ your tailnet); `--clear` returns to free tailnet enumeration.
 - **`drop gallery on`** turns the dashboard into a **preview grid**: each shared link is
   a live (lazy) iframe thumbnail with a **list ⇄ preview** toggle (`?view=`). `off`
   reverts to the plain list; `status` prints the current state.
+- **Date sort** — the dashboard (list and gallery) sorts by date added, newest first by
+  default. A **Newest ⇄ Oldest** toggle sits top-right in the header beside the
+  view toggle; it's a per-request URL param (`?sort=desc|asc`), no stored setting.
+- **Dark theme** — the dashboard, gallery, and the injected `← drop` bar / Share popover
+  **follow the browser (OS) light/dark theme** (CSS system colors). The injected bar
+  additionally **adapts to the host page's own background**, picking a contrasting
+  (black/white) ink; it falls back to the browser theme when the page has no solid
+  background. Nothing to configure.
 - **Back bar** — every served **HTML** page gets a small `← drop` bar linking back to
   the dashboard. This is **per-page and ON by default**; turn it off for a page with
   `drop add … --no-back-bar` or `drop update <id> --no-back-bar` (and back on with
@@ -118,6 +126,11 @@ your tailnet); `--clear` returns to free tailnet enumeration.
   set it is gated by that password too. Publishing starts the cloudflared tunnel as
   needed. (Passwords are stored in cleartext under `~/.drop/pages.json` so the menu can
   show them — a tailnet-local file; they are never sent over the tunnel.)
+- **Download** — the bar (and every gallery card / list row, for file/folder pages) carries
+  a **Download** icon (↓, left of Share ↑). It links the tailnet-only **`/_download/<id>`**
+  endpoint: a single-file page downloads as that file; a folder page downloads as a `.zip`
+  of its published files; apps have no download. Same access gate as the page itself
+  (tailnet-only pages 404 over the tunnel; a password page needs its cookie).
 
 > **Before you hand a link to your human:** the URL `drop add` prints is the *resolved
 > public base*. If it's a `127.0.0.1` loopback (drop couldn't determine a shareable

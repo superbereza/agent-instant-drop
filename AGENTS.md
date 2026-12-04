@@ -34,6 +34,10 @@ drop index-path --random                # move the dashboard off / to a secret p
 # Share menu (on the page bar + gallery cards + list rows): copy links, publish
 # externally with/without a password, show & copy the password, close sharing,
 # delete — tailnet-only, no CLI needed. Drives /_share/<id>.
+# Download icon (↓, next to Share): file → downloads the file, folder → a .zip,
+# apps none; tailnet-only /_download/<id>. Dashboard sorts by date (Newest/Oldest,
+# ?sort=). Dashboard + injected bar follow the browser/OS dark theme; the bar also
+# adapts to the host page's background.
 drop logs <name>                        # tail an app's log
 drop stop <name>                        # stop one running app
 drop remove <id>                        # remove a page
