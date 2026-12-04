@@ -176,6 +176,36 @@ def _page_url(pid: str, page) -> str:
     return f"/p/{pid}/{page.name}/" if page.name else f"/p/{pid}/"
 
 
+_SHARE_SVG = (
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" '
+    'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+    '<path d="M12 15V4"/><path d="M8.5 7.5 12 4l3.5 3.5"/>'
+    '<path d="M6 11v8a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1v-8"/></svg>'
+)
+_DOWNLOAD_SVG = (
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" '
+    'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+    '<path d="M12 4v11"/><path d="M8.5 11.5 12 15l3.5-3.5"/><path d="M5 20h14"/></svg>'
+)
+
+
+def _share_trigger(pid: str) -> str:
+    return (f'<button class="ds-share-trigger" type="button" '
+            f'data-share-trigger="{html.escape(pid)}" aria-haspopup="menu" '
+            f'aria-expanded="false" title="Share" aria-label="Share">{_SHARE_SVG}</button>')
+
+
+def _download_ctl(pid: str) -> str:
+    return (f'<a class="ds-download" href="/_download/{html.escape(pid)}" download '
+            f'title="Download" aria-label="Download">{_DOWNLOAD_SVG}</a>')
+
+
+def _acts(pid: str, is_static: bool) -> str:
+    """Download (static only), then Share — left to right."""
+    dl = _download_ctl(pid) if is_static else ""
+    return f'<span class="ds-acts">{dl}{_share_trigger(pid)}</span>'
+
+
 def _list_items(pages) -> str:
     items = []
     for pid, page in pages.items():
@@ -186,8 +216,7 @@ def _list_items(pages) -> str:
             '<li style="display:flex;align-items:center;justify-content:space-between;gap:1em">'
             f'<span><a href="{html.escape(url)}">{html.escape(label)}</a>'
             f"{' — ' + html.escape(desc) if desc else ''}</span>"
-            f'<button class="ds-share-trigger" type="button" data-share-trigger="{html.escape(pid)}" '
-            'aria-haspopup="menu" aria-expanded="false" title="Share">⋯</button>'
+            f'{_acts(pid, page.type == "static")}'
             "</li>"
         )
     return "<ul>" + "".join(items) + "</ul>"
@@ -214,9 +243,7 @@ def _render_gallery(pages, view: str) -> str:
             label = page.name or pid
             url = _page_url(pid, page)
             desc = f'<div class="desc">{html.escape(page.description)}</div>' if page.description else ""
-            trigger = (f'<button class="ds-share-trigger" type="button" '
-                       f'data-share-trigger="{html.escape(pid)}" aria-haspopup="menu" '
-                       'aria-expanded="false" title="Share">⋯</button>')
+            trigger = _acts(pid, page.type == "static")
             cards.append(
                 '<div class="card">'
                 '<div class="head" style="display:flex;align-items:flex-start;'
@@ -244,9 +271,12 @@ _SHARE_ASSET = r'''<!--drop-share-asset-->
    .ds-bar{background:rgba(245,245,247,.9)}}
  .ds-bar a.ds-home{color:color-mix(in srgb, CanvasText 60%, transparent);text-decoration:none}
  .ds-bar a.ds-home:hover{color:CanvasText}
- .ds-share-trigger{font:inherit;cursor:pointer;background:transparent;border:0;
-   color:color-mix(in srgb, CanvasText 60%, transparent);padding:2px 6px;border-radius:7px}
- .ds-share-trigger:hover{color:CanvasText;background:color-mix(in srgb, CanvasText 8%, transparent)}
+ .ds-acts{display:inline-flex;align-items:center;gap:2px}
+ .ds-share-trigger,.ds-download{display:inline-flex;align-items:center;justify-content:center;
+   width:30px;height:30px;padding:0;border-radius:8px;cursor:pointer;background:transparent;
+   border:0;text-decoration:none;color:color-mix(in srgb, CanvasText 60%, transparent)}
+ .ds-share-trigger svg,.ds-download svg{width:17px;height:17px}
+ .ds-share-trigger:hover,.ds-download:hover{color:CanvasText;background:color-mix(in srgb, CanvasText 8%, transparent)}
  .ds-pop{position:fixed;z-index:2147483647;width:248px;
    font:13.5px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;
    color:CanvasText;background:color-mix(in srgb, Canvas 82%, transparent);
@@ -356,15 +386,11 @@ def _bar(page_id: str, with_share: bool) -> str:
     """The fixed, unobtrusive top bar: '← drop' (to the dashboard) on the left,
     and — only when management is allowed — a Share trigger on the right (wired
     by _SHARE_ASSET)."""
-    share = ""
-    if with_share:
-        share = (f'<button class="ds-share-trigger" type="button" '
-                 f'data-share-trigger="{html.escape(page_id)}" aria-haspopup="menu" '
-                 'aria-expanded="false">Share</button>')
+    acts = _acts(page_id, True) if with_share else ""   # serve_page is static-only
     return (
         '<div class="ds-bar">'
         f'<a class="ds-home" href="{html.escape(_dashboard_url())}">← drop</a>'
-        f'{share}</div>'
+        f'{acts}</div>'
     )
 
 
