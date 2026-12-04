@@ -12,15 +12,17 @@ All user-influenced HTML is escaped via html.escape.
 """
 
 import html
+import io
 import mimetypes
 import os
+import zipfile
 from pathlib import Path
 
 from flask import Flask, Response, abort, make_response, request, send_file
 
 from . import config, storage
 from .auth import RateLimiter, verify_password, hash_password, generate_password
-from .manifest import load_manifest, safe_path
+from .manifest import iter_published, load_manifest, safe_path
 
 
 app = Flask(__name__)
@@ -693,6 +695,44 @@ def serve_page(page_id: str, filepath: str):
         resp.headers["Content-Type"] = "text/html; charset=utf-8"
         return resp
     return send_file(str(target), mimetype=mime)
+
+
+def _zip_folder(page) -> bytes:
+    """In-memory zip of a folder page's published files (manifest rules)."""
+    m = load_manifest(page.source)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for rel in iter_published(page.source):
+            target = safe_path(page.source, rel, manifest=m)
+            if target is not None and target.is_file():
+                zf.write(target, arcname=rel)
+    return buf.getvalue()
+
+
+@app.route("/_download/<page_id>")
+def download_page(page_id: str):
+    """Download a page's bytes: a single file as an attachment, a folder as a
+    .zip. Same access gate as serve_page; apps have no download (404)."""
+    page = storage.get_page(page_id)
+    if page is None or page.type != "static":
+        abort(404)
+    if _request_is_external() and _is_tailnet_only(page):
+        abort(404)
+    if page.password_hash:
+        if request.cookies.get(f"drop_auth_{page_id}") != page.password_hash:
+            resp = make_response(_login_form(), 401)
+            resp.headers["Cache-Control"] = "no-store"
+            return resp
+    src = page.source
+    if src.is_dir():
+        fname = (page.name or page_id) + ".zip"
+        resp = make_response(_zip_folder(page), 200)
+        resp.headers["Content-Type"] = "application/zip"
+        resp.headers["Content-Disposition"] = f'attachment; filename="{fname}"'
+        return resp
+    if not src.is_file():
+        abort(404)
+    return send_file(str(src), as_attachment=True, download_name=src.name)
 
 
 @app.route("/p/<page_id>/", methods=["POST"], defaults={"filepath": ""})
