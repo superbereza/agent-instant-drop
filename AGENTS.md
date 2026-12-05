@@ -34,6 +34,8 @@ drop index-path --random                # move the dashboard off / to a secret p
 # Share menu (on the page bar + gallery cards + list rows): copy links, publish
 # externally with/without a password, show & copy the password, close sharing,
 # delete — tailnet-only, no CLI needed. Drives /_share/<id>.
+# Markdown: a .md/.markdown page renders as a themed HTML page automatically
+# (no HTML rewrite); Download still gives the raw .md.
 # Download icon (↓, next to Share): file → downloads the file, folder → a .zip,
 # apps none; tailnet-only /_download/<id>. Dashboard sorts by date (Newest/Oldest,
 # ?sort=). Dashboard + injected bar follow the browser/OS dark theme; the bar also
