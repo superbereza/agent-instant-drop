@@ -586,3 +586,35 @@ def test_share_asset_has_theme_sampling(client, drop_home, tmp_path):
     storage.add_page(storage.Page(page_id="pg", source=src, type="static"))
     body = client.get("/p/pg/").get_data(as_text=True)
     assert "--ds-ink" in body and "getComputedStyle" in body
+
+
+# Markdown rendering (Task 2)
+
+def test_md_page_renders_to_html_with_bar(client, drop_home, tmp_path):
+    src = tmp_path / "doc.md"
+    src.write_text("# Hello\n\ntext")
+    storage.add_page(storage.Page(page_id="md1", source=src, type="static"))
+    r = client.get("/p/md1/")
+    assert r.status_code == 200
+    assert r.headers["Content-Type"].startswith("text/html")
+    body = r.get_data(as_text=True)
+    assert "<h1>Hello</h1>" in body and "← drop" in body
+
+
+def test_md_page_renders_without_bar_over_tunnel(client, drop_home, tmp_path):
+    src = tmp_path / "doc.md"
+    src.write_text("# Hello")
+    storage.add_page(storage.Page(page_id="md2", source=src, type="static", is_public=True))
+    body = client.get("/p/md2/", headers={"CF-Ray": "x", "CF-Connecting-IP": "1.2.3.4"}).get_data(as_text=True)
+    assert "<h1>Hello</h1>" in body and "← drop" not in body
+
+
+def test_md_inside_folder_renders(client, drop_home, tmp_path):
+    d = tmp_path / "site"
+    d.mkdir()
+    (d / "index.html").write_text("<h1>idx</h1>")
+    (d / "doc.md").write_text("# Sub")
+    (d / ".drop-publish").write_text("index.html\ndoc.md\n")
+    storage.add_page(storage.Page(page_id="fold", source=d, type="static", name="site"))
+    body = client.get("/p/fold/site/doc.md").get_data(as_text=True)
+    assert "<h1>Sub</h1>" in body
