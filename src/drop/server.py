@@ -789,6 +789,21 @@ def serve_page(page_id: str, filepath: str):
     if target is None or not target.exists() or not target.is_file():
         abort(404)
 
+    # Markdown: render to a themed HTML page (view renders; /_download stays raw).
+    # Rendering happens for tailnet and external alike; only the back bar is
+    # suppressed over the tunnel (and when the page opts out), as for HTML.
+    if target.suffix.lower() in (".md", ".markdown"):
+        try:
+            text = target.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            abort(404)
+        doc = _markdown_page(text, page.name or target.stem)
+        if getattr(page, "back_bar", True) and not _request_is_external():
+            doc = _inject_back_bar(doc, page_id, _management_allowed())
+        resp = make_response(doc, 200)
+        resp.headers["Content-Type"] = "text/html; charset=utf-8"
+        return resp
+
     mime, _ = mimetypes.guess_type(target.name)
     mime = mime or "application/octet-stream"
     # Per-page back bar (default on): inject a '← drop' nav bar into HTML
