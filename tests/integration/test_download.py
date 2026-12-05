@@ -75,6 +75,17 @@ def test_download_unknown_404(client, drop_home):
     assert client.get("/_download/nope").status_code == 404
 
 
+def test_download_md_is_raw_source(client, drop_home, tmp_path):
+    # View renders; download gives the raw markdown source, not the rendered HTML.
+    src = tmp_path / "doc.md"
+    src.write_text("# Raw\n\nbody")
+    storage.add_page(storage.Page(page_id="mdd", source=src, type="static"))
+    r = client.get("/_download/mdd")
+    assert r.status_code == 200
+    assert r.headers["Content-Disposition"].startswith("attachment")
+    assert r.get_data(as_text=True).startswith("# Raw")
+
+
 def test_download_tailnet_only_404_over_tunnel(client, drop_home, tmp_path):
     _file_page(tmp_path, "t1")                       # no pw, not public → tailnet-only
     assert client.get("/_download/t1", headers=_TUNNEL_HDR).status_code == 404

@@ -104,6 +104,11 @@ your tailnet); `--clear` returns to free tailnet enumeration.
 - **Date sort** — the dashboard (list and gallery) sorts by date added, newest first by
   default. A **Newest ⇄ Oldest** toggle sits top-right in the header beside the
   view toggle; it's a per-request URL param (`?sort=desc|asc`), no stored setting.
+- **Markdown rendering** — a published `.md` / `.markdown` page is served as a **rendered,
+  themed HTML page** (light/dark, like everything else) — no need to rewrite it as HTML.
+  Headings, fenced code, tables, blockquotes, images all render; the `← drop` bar is injected
+  as usual. The **Download** icon still gives the **raw** `.md` file. (Single-file `.md` pages
+  resolve only absolute image URLs; publish a folder for local images.)
 - **Dark theme** — the dashboard, gallery, and the injected `← drop` bar / Share popover
   **follow the browser (OS) light/dark theme** (CSS system colors). The injected bar
   additionally **adapts to the host page's own background**, picking a contrasting
