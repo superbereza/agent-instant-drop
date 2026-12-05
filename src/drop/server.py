@@ -18,6 +18,7 @@ import os
 import zipfile
 from pathlib import Path
 
+import markdown
 from flask import Flask, Response, abort, make_response, request, send_file
 
 from . import config, storage
@@ -179,6 +180,47 @@ _GALLERY_TEMPLATE = """\
 {body}
 </body></html>
 """
+
+
+_MD_TEMPLATE = """\
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title}</title>
+<style>
+ html{{color-scheme:light dark}}
+ body{{background:Canvas;color:CanvasText;
+   font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;
+   max-width:48rem;margin:0 auto;padding:3.4rem 1.2rem}}
+ .md{{word-wrap:break-word}}
+ .md a{{color:#0969da}}
+ @media (prefers-color-scheme:dark){{.md a{{color:#4493f8}}}}
+ .md h1,.md h2,.md h3,.md h4{{margin:1.4em 0 .6em;line-height:1.25}}
+ .md h1,.md h2{{border-bottom:1px solid color-mix(in srgb, CanvasText 14%, transparent);padding-bottom:.3em}}
+ .md p,.md ul,.md ol,.md blockquote,.md table,.md pre{{margin:0 0 1em}}
+ .md img{{max-width:100%}}
+ .md code{{font:0.88em ui-monospace,"SF Mono",Menlo,monospace;
+   background:color-mix(in srgb, CanvasText 7%, transparent);padding:.15em .35em;border-radius:5px}}
+ .md pre{{background:color-mix(in srgb, CanvasText 6%, transparent);padding:1em;border-radius:8px;overflow:auto}}
+ .md pre code{{background:none;padding:0}}
+ .md blockquote{{margin-left:0;padding:.2em 1em;
+   border-left:3px solid color-mix(in srgb, CanvasText 20%, transparent);
+   color:color-mix(in srgb, CanvasText 70%, transparent)}}
+ .md table{{border-collapse:collapse}}
+ .md th,.md td{{border:1px solid color-mix(in srgb, CanvasText 16%, transparent);padding:.4em .7em}}
+ .md hr{{border:0;border-top:1px solid color-mix(in srgb, CanvasText 14%, transparent);margin:1.6em 0}}
+</style>
+</head><body>
+<article class="md">
+{body}
+</article>
+</body></html>
+"""
+
+
+def _markdown_page(text: str, title: str) -> str:
+    """Render markdown `text` into a themed (light/dark, system-color) HTML doc."""
+    body = markdown.markdown(text, extensions=["extra", "sane_lists"])
+    return _MD_TEMPLATE.format(title=html.escape(title), body=body)
 
 
 def _page_url(pid: str, page) -> str:
