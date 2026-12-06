@@ -109,11 +109,12 @@ your tailnet); `--clear` returns to free tailnet enumeration.
   Headings, fenced code, tables, blockquotes, images all render; the `← drop` bar is injected
   as usual. The **Download** icon still gives the **raw** `.md` file. (Single-file `.md` pages
   resolve only absolute image URLs; publish a folder for local images.)
-- **PDF viewing** — a published `.pdf` page opens in a **themed viewer**: the PDF is embedded
-  full-viewport and the `← drop` bar (with the **Download** ↓ icon) sits on top, so you can
-  read it and grab the file in one place. Shared-out / external views (over the tunnel) and
-  pages with the bar turned off serve the **raw PDF** so the browser's native viewer renders it.
-  The **Download** icon and `/_download/<id>` always give the file itself.
+- **PDF viewing** — a published `.pdf` page opens in the **browser's native PDF viewer**:
+  it's streamed directly (via HTTP Range requests, so the first page shows fast and large
+  PDFs don't block), and the native viewer carries its own download/print controls. Grab the
+  file from the dashboard/gallery **Download** (↓) icon, the Share menu, or `/_download/<id>`.
+  (A PDF is served inline, not wrapped in an HTML page — an embedded PDF loads slowly on many
+  browsers, especially mobile.)
 - **Dark theme** — the dashboard, gallery, and the injected `← drop` bar / Share popover
   **follow the browser (OS) light/dark theme** (CSS system colors). The injected bar
   additionally **adapts to the host page's own background**, picking a contrasting

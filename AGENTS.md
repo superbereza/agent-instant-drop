@@ -36,9 +36,9 @@ drop index-path --random                # move the dashboard off / to a secret p
 # delete — tailnet-only, no CLI needed. Drives /_share/<id>.
 # Markdown: a .md/.markdown page renders as a themed HTML page automatically
 # (no HTML rewrite); Download still gives the raw .md.
-# PDF: a .pdf page opens in a themed viewer (embedded PDF + the ← drop bar with
-# Download); shared-out / external views get the raw PDF natively. Download (↓)
-# and /_download still give the file.
+# PDF: a .pdf page opens in the browser's native PDF viewer (fast, streamed via
+# Range requests; the viewer has its own download/print). Download it from the
+# dashboard ↓ / Share menu or /_download/<id> too.
 # Download icon (↓, next to Share): file → downloads the file, folder → a .zip,
 # apps none; tailnet-only /_download/<id>. Dashboard sorts by date (Newest/Oldest,
 # ?sort=). Dashboard + injected bar follow the browser/OS dark theme; the bar also
