@@ -1,9 +1,10 @@
 """Integration tests for PDF pages.
 
-A `.pdf` page views (on the tailnet) as a themed wrapper that embeds the PDF
-and carries the '← drop' bar with the Download affordance; the embed and
-external / no-bar requests get the raw PDF bytes; /_download serves it as an
-attachment.
+A `.pdf` is served to the browser's native PDF viewer directly (inline,
+Range-capable, fast) rather than wrapped in an HTML shell — an embedded PDF
+loads slowly (whole-file) on many browsers, and the native viewer already
+offers its own download. The page stays gated (tailnet-only / password) like
+any other, and `/_download/<id>` serves it as an attachment.
 """
 
 import pytest
@@ -30,42 +31,30 @@ def _pdf_page(tmp_path, pid, **kw):
     return src
 
 
-def test_pdf_view_renders_wrapper_with_bar_and_download(client, drop_home, tmp_path):
+def test_pdf_view_serves_native_inline(client, drop_home, tmp_path):
+    # Viewing a PDF streams the file to the native viewer — not an HTML wrapper.
     _pdf_page(tmp_path, "doc", name="Report")
     r = client.get("/p/doc/")
     assert r.status_code == 200
-    assert r.headers["Content-Type"].startswith("text/html")
-    body = r.get_data(as_text=True)
-    assert "<iframe" in body and "?raw=1" in body
-    assert "← drop" in body                 # back bar injected
-    assert "ds-download" in body            # Download affordance present
-    assert "/_download/doc" in body         # …wired to the download route
-
-
-def test_pdf_raw_serves_pdf_bytes_inline(client, drop_home, tmp_path):
-    _pdf_page(tmp_path, "doc")
-    r = client.get("/p/doc/?raw=1")
-    assert r.status_code == 200
     assert r.headers["Content-Type"].startswith("application/pdf")
     assert r.data == _PDF_BYTES
+    assert b"<iframe" not in r.data
     assert "attachment" not in r.headers.get("Content-Disposition", "")
 
 
-def test_pdf_external_shared_serves_raw_native(client, drop_home, tmp_path):
-    # A shared-out (public) PDF over the tunnel is served raw (native viewer),
-    # not wrapped — the wrapper's only value is the bar, which is suppressed
-    # externally anyway.
+def test_pdf_view_supports_range(client, drop_home, tmp_path):
+    # The native viewer fetches the file in byte ranges (what makes it fast);
+    # the server must honour Range (send_file does) — a 206 with the slice.
+    _pdf_page(tmp_path, "doc")
+    r = client.get("/p/doc/", headers={"Range": "bytes=0-3"})
+    assert r.status_code == 206
+    assert r.data == _PDF_BYTES[:4]
+    assert r.headers.get("Accept-Ranges") == "bytes"
+
+
+def test_pdf_external_shared_serves_native(client, drop_home, tmp_path):
     _pdf_page(tmp_path, "pub", is_public=True)
     r = client.get("/p/pub/", headers=_TUNNEL_HDR)
-    assert r.status_code == 200
-    assert r.headers["Content-Type"].startswith("application/pdf")
-    assert b"<iframe" not in r.data
-
-
-def test_pdf_no_back_bar_serves_raw(client, drop_home, tmp_path):
-    # back_bar off → no chrome to add, so the wrapper is pointless; serve raw.
-    _pdf_page(tmp_path, "nb", back_bar=False)
-    r = client.get("/p/nb/")
     assert r.status_code == 200
     assert r.headers["Content-Type"].startswith("application/pdf")
     assert b"<iframe" not in r.data
@@ -85,26 +74,14 @@ def test_pdf_tailnet_only_view_404_over_tunnel(client, drop_home, tmp_path):
     assert client.get("/p/priv/", headers=_TUNNEL_HDR).status_code == 404
 
 
-def test_pdf_raw_requires_auth_cookie(client, drop_home, tmp_path):
-    # Guard the one property that, if broken, leaks private bytes: ?raw=1 on a
-    # password-protected PDF with no cookie must 401, not serve the raw bytes.
-    # (Pins the auth-before-raw ordering against a future refactor.)
+def test_pdf_view_requires_auth_cookie(client, drop_home, tmp_path):
+    # A password-protected PDF with no cookie must 401, not leak the bytes.
     _pdf_page(tmp_path, "sec", password_hash=auth.hash_password("pw"), password="pw")
-    r = client.get("/p/sec/?raw=1")
+    r = client.get("/p/sec/")
     assert r.status_code == 401
     assert b"%PDF" not in r.data
     client.set_cookie("drop_auth_sec", auth.hash_password("pw"))
-    ok = client.get("/p/sec/?raw=1")
+    ok = client.get("/p/sec/")
     assert ok.status_code == 200
     assert ok.headers["Content-Type"].startswith("application/pdf")
     assert ok.data == _PDF_BYTES
-
-
-def test_pdf_raw_resolves_on_slug_url(client, drop_home, tmp_path):
-    # The fragile bit: the iframe's relative ?raw=1 must resolve under the slug
-    # URL /p/<id>/<name>/ too, not just the bare /p/<id>/ form.
-    _pdf_page(tmp_path, "slug", name="My Report")
-    r = client.get("/p/slug/My Report/?raw=1")
-    assert r.status_code == 200
-    assert r.headers["Content-Type"].startswith("application/pdf")
-    assert r.data == _PDF_BYTES
