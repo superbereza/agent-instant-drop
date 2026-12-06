@@ -223,6 +223,28 @@ def _markdown_page(text: str, title: str) -> str:
     return _MD_TEMPLATE.format(title=html.escape(title), body=body)
 
 
+_PDF_TEMPLATE = """\
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title}</title>
+<style>
+ html{{color-scheme:light dark}}
+ body{{margin:0;background:Canvas;color:CanvasText}}
+ /* Fill the viewport below the injected '← drop' bar (fixed, ~42px tall). */
+ .pdf-embed{{position:fixed;top:44px;left:0;right:0;bottom:0;width:100%;border:0}}
+</style>
+</head><body>
+<iframe class="pdf-embed" src="?raw=1" title="{title}"></iframe>
+</body></html>
+"""
+
+
+def _pdf_page(title: str) -> str:
+    """Themed wrapper that embeds the PDF (raw bytes via `?raw=1`) full-viewport,
+    leaving room at the top for the injected '← drop' bar."""
+    return _PDF_TEMPLATE.format(title=html.escape(title))
+
+
 def _page_url(pid: str, page) -> str:
     return f"/p/{pid}/{page.name}/" if page.name else f"/p/{pid}/"
 
@@ -803,6 +825,21 @@ def serve_page(page_id: str, filepath: str):
         resp = make_response(doc, 200)
         resp.headers["Content-Type"] = "text/html; charset=utf-8"
         return resp
+
+    # PDF: on the tailnet, wrap in a themed page that embeds the PDF and carries
+    # the '← drop' bar (with Download). The embed itself (?raw=1), external
+    # requests, and pages that opted out of the bar get the raw bytes so the
+    # browser's native PDF viewer renders them. /_download stays an attachment.
+    if target.suffix.lower() == ".pdf":
+        if (getattr(page, "back_bar", True)
+                and not _request_is_external()
+                and not request.args.get("raw")):
+            doc = _inject_back_bar(
+                _pdf_page(page.name or target.stem), page_id, _management_allowed())
+            resp = make_response(doc, 200)
+            resp.headers["Content-Type"] = "text/html; charset=utf-8"
+            return resp
+        return send_file(str(target), mimetype="application/pdf")
 
     mime, _ = mimetypes.guess_type(target.name)
     mime = mime or "application/octet-stream"
