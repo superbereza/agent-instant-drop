@@ -8,7 +8,7 @@ attachment.
 
 import pytest
 
-from drop import storage, server
+from drop import storage, server, auth
 
 
 @pytest.fixture
@@ -83,3 +83,28 @@ def test_pdf_tailnet_only_view_404_over_tunnel(client, drop_home, tmp_path):
     # No password, not public → tailnet-only: an external view is a plain 404.
     _pdf_page(tmp_path, "priv")
     assert client.get("/p/priv/", headers=_TUNNEL_HDR).status_code == 404
+
+
+def test_pdf_raw_requires_auth_cookie(client, drop_home, tmp_path):
+    # Guard the one property that, if broken, leaks private bytes: ?raw=1 on a
+    # password-protected PDF with no cookie must 401, not serve the raw bytes.
+    # (Pins the auth-before-raw ordering against a future refactor.)
+    _pdf_page(tmp_path, "sec", password_hash=auth.hash_password("pw"), password="pw")
+    r = client.get("/p/sec/?raw=1")
+    assert r.status_code == 401
+    assert b"%PDF" not in r.data
+    client.set_cookie("drop_auth_sec", auth.hash_password("pw"))
+    ok = client.get("/p/sec/?raw=1")
+    assert ok.status_code == 200
+    assert ok.headers["Content-Type"].startswith("application/pdf")
+    assert ok.data == _PDF_BYTES
+
+
+def test_pdf_raw_resolves_on_slug_url(client, drop_home, tmp_path):
+    # The fragile bit: the iframe's relative ?raw=1 must resolve under the slug
+    # URL /p/<id>/<name>/ too, not just the bare /p/<id>/ form.
+    _pdf_page(tmp_path, "slug", name="My Report")
+    r = client.get("/p/slug/My Report/?raw=1")
+    assert r.status_code == 200
+    assert r.headers["Content-Type"].startswith("application/pdf")
+    assert r.data == _PDF_BYTES
