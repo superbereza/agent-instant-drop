@@ -808,6 +808,27 @@ def cmd_tunnel(args) -> int:
     tunnel_json = base / "tunnel.json"
     managed_file = base / "managed_tunnel"
 
+    # `drop tunnel claim` / `release` — self-service magic subdomain (named
+    # tunnel + DNS + service + pin) and its full teardown.
+    if args.action in ("claim", "release"):
+        from .lifecycle import named_tunnel as nt
+        if args.action == "claim":
+            res = nt.claim(name=getattr(args, "name", None),
+                           zone=getattr(args, "zone", None) or nt.DEFAULT_ZONE,
+                           port=getattr(args, "port", None))
+            if res.error:
+                return _err(res.error, hint=res.hint)
+            print(f"Claimed: https://{res.fqdn}")
+            for s in res.steps:
+                print(f"  · {s}")
+            print(f"  external shares now resolve to https://{res.fqdn}/p/<id>/")
+            return 0
+        res = nt.release()
+        print("Released" + (f" https://{res.fqdn}" if res.fqdn else " (nothing claimed)"))
+        for s in res.steps:
+            print(f"  · {s}")
+        return 0
+
     # `drop tunnel url [<URL>] [--clear]` — set / clear / show the managed
     # named-tunnel base. Handled first, so it works regardless of current state.
     if args.action == "url":
@@ -1022,19 +1043,28 @@ def main() -> None:
     p_update.set_defaults(func=cmd_update)
 
     p_tunnel = sub.add_parser("tunnel",
-                              help="Restart/ensure the quick tunnel, or pin a "
-                                   "managed named tunnel (drop tunnel url <URL>)")
-    p_tunnel.add_argument("action", nargs="?", choices=["restart", "ensure", "url"],
+                              help="claim a magic stable domain, or manage the "
+                                   "quick/managed tunnel")
+    p_tunnel.add_argument("action", nargs="?",
+                          choices=["restart", "ensure", "url", "claim", "release"],
                           default="ensure",
-                          help="'ensure' restarts only if dead (default); 'restart' "
-                               "always; 'url <URL>' pins a managed named tunnel "
-                               "(stable domain), '--clear' reverts to quick tunnels.")
+                          help="'claim' = self-service magic domain "
+                               "(<adjective>-drop.<zone> + tunnel + service + pin); "
+                               "'release' tears it down; 'url <URL>' pins a URL by "
+                               "hand ('--clear' reverts); 'ensure'/'restart' drive "
+                               "the quick tunnel.")
     p_tunnel.add_argument("value", nargs="?",
                           help="For 'url': the managed tunnel base URL "
                                "(e.g. https://drop.powrd.cc). Omit to show it.")
     p_tunnel.add_argument("--clear", action="store_true",
                           help="For 'url': clear the managed tunnel "
                                "(back to quick tunnels).")
+    p_tunnel.add_argument("--name",
+                          help="For 'claim': force a subdomain label "
+                               "(default: a random <adjective>-drop).")
+    p_tunnel.add_argument("--zone", help="For 'claim': DNS zone (default powrd.cc).")
+    p_tunnel.add_argument("--port", type=int,
+                          help="For 'claim': origin port (default: the server's port).")
     p_tunnel.set_defaults(func=cmd_tunnel)
 
     p_doctor = sub.add_parser("doctor", help="Diagnose PATH/version, cloudflared, URL, tunnel health")

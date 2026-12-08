@@ -29,8 +29,10 @@ drop add ./report.html --public         # external link, no password (explicit)
 drop add ./dist/                        # publish a folder
 drop add ./bin --run "app --port 7777" --port 7777   # publish a running app + basic auth
 drop list                               # list published pages
-drop tunnel url https://drop.powrd.cc   # pin a stable external domain (managed named tunnel); --clear reverts
-# → external shares become https://drop.powrd.cc/p/<id>/ (vs a random *.trycloudflare.com)
+drop tunnel claim                       # claim a magic stable domain: <adjective>-drop.powrd.cc + tunnel + service + pin
+drop tunnel release                     # tear it all down (service + DNS CNAME + tunnel + pin)
+# → external shares become https://<magic>-drop.powrd.cc/p/<id>/ (vs a random *.trycloudflare.com)
+# needs ~/.cloudflared/cert.pem once (cloudflared tunnel login). drop tunnel url <URL> pins by hand.
 drop gallery on                         # dashboard becomes a preview grid of all links (list/preview toggle)
 drop index-path --random                # move the dashboard off / to a secret path (/ → 404)
 # Share menu (on the page bar + gallery cards + list rows): copy links, publish
