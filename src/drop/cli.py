@@ -806,6 +806,57 @@ def cmd_tunnel(args) -> int:
     port = _server_port() or str(config.DEFAULT_SERVER_PORT)
     log_file = base / "logs" / "static.tunnel.log"
     tunnel_json = base / "tunnel.json"
+    managed_file = base / "managed_tunnel"
+
+    # `drop tunnel url [<URL>] [--clear]` — set / clear / show the managed
+    # named-tunnel base. Handled first, so it works regardless of current state.
+    if args.action == "url":
+        if getattr(args, "clear", False):
+            if managed_file.exists():
+                managed_file.unlink()
+                print("Managed tunnel cleared — quick tunnels back in use.")
+            else:
+                print("No managed tunnel set.")
+            return 0
+        value = getattr(args, "value", None)
+        if not value:
+            cur = utils.managed_tunnel_url()
+            print(cur if cur else "No managed tunnel set.")
+            return 0
+        url = value.rstrip("/")
+        if not url.startswith(("http://", "https://")):
+            return _err("managed tunnel URL must start with http:// or https:// "
+                        f"(got '{value}')")
+        # Stop any recorded quick tunnel + drop its stale URL so it can't leak.
+        _url, pid = _tunnel_recorded(base)
+        if pid:
+            stop_tunnel(int(pid))
+        if tunnel_json.exists():
+            try:
+                tunnel_json.unlink()
+            except OSError:
+                pass
+        utils.atomic_write_text(managed_file, url + "\n")
+        print(f"Managed tunnel set: {url}")
+        print(f"  external shares now resolve to {url}/p/<id>/")
+        return 0
+
+    # A managed named tunnel (drop.powrd.cc) is run by its own service, not drop.
+    # Never spawn/rotate a quick tunnel under it.
+    managed = utils.managed_tunnel_url()
+    if managed:
+        if args.action == "restart":
+            return _err(f"external tunnel is managed ({managed}) — drop does not "
+                        f"restart it; restart its own service instead",
+                        hint="systemctl --user restart drop-tunnel")
+        alive, detail = _probe_url(managed)
+        if alive:
+            print(f"Managed tunnel healthy: {managed}  [{detail}]")
+            return 0
+        print(f"Managed tunnel UNREACHABLE: {managed}  [{detail}]")
+        print("  (drop does not manage it — check: "
+              "systemctl --user status drop-tunnel)")
+        return 1
 
     if args.action == "ensure":
         url, _pid = _tunnel_recorded(base)
@@ -971,10 +1022,19 @@ def main() -> None:
     p_update.set_defaults(func=cmd_update)
 
     p_tunnel = sub.add_parser("tunnel",
-                              help="Restart/ensure the static server's cloudflare tunnel")
-    p_tunnel.add_argument("action", nargs="?", choices=["restart", "ensure"],
+                              help="Restart/ensure the quick tunnel, or pin a "
+                                   "managed named tunnel (drop tunnel url <URL>)")
+    p_tunnel.add_argument("action", nargs="?", choices=["restart", "ensure", "url"],
                           default="ensure",
-                          help="'ensure' restarts only if dead (default); 'restart' always.")
+                          help="'ensure' restarts only if dead (default); 'restart' "
+                               "always; 'url <URL>' pins a managed named tunnel "
+                               "(stable domain), '--clear' reverts to quick tunnels.")
+    p_tunnel.add_argument("value", nargs="?",
+                          help="For 'url': the managed tunnel base URL "
+                               "(e.g. https://drop.powrd.cc). Omit to show it.")
+    p_tunnel.add_argument("--clear", action="store_true",
+                          help="For 'url': clear the managed tunnel "
+                               "(back to quick tunnels).")
     p_tunnel.set_defaults(func=cmd_tunnel)
 
     p_doctor = sub.add_parser("doctor", help="Diagnose PATH/version, cloudflared, URL, tunnel health")

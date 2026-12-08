@@ -125,8 +125,10 @@ def start_server(*, port: int, host: str, no_tunnel: bool) -> StartResult:
 
     bind_host = os.environ.get("DROP_HOST", "127.0.0.1")
 
-    # Tunnel (NAT detection only for the static server)
-    if not no_tunnel and is_behind_nat() and find_cloudflared():
+    # Tunnel (NAT detection only for the static server). A managed named tunnel
+    # (~/.drop/managed_tunnel) fronts the server from its own service — never
+    # spawn a competing quick tunnel under it.
+    if not no_tunnel and not utils.managed_tunnel_url() and is_behind_nat() and find_cloudflared():
         tunnel_log = (Path(os.environ.get("DROP_HOME") or Path.home() / ".drop")
                        / "logs" / "server.tunnel.log")
         result = tunnel_mod.start_tunnel(port, log_file=tunnel_log)
