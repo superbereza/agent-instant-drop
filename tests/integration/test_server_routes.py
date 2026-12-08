@@ -153,7 +153,9 @@ def test_serve_404_for_unknown_page(client, drop_home):
     assert r.status_code == 404
 
 
-def test_serve_with_auth_requires_password(client, drop_home, tmp_path):
+def test_password_page_served_freely_on_tailnet(client, drop_home, tmp_path):
+    # The page password protects the PUBLIC tunnel. On the trusted tailnet the
+    # page opens without it — no cookie, no login form, just the content.
     src = tmp_path / "secret.html"
     src.write_text("secret content")
     storage.add_page(storage.Page(
@@ -162,12 +164,19 @@ def test_serve_with_auth_requires_password(client, drop_home, tmp_path):
         type="static",
         password_hash=auth.hash_password("pw"),
     ))
-    r = client.get("/p/secret1/")
-    # No cookie → 401 with login form (not 200: must not read as "healthy"
-    # to monitors, and must not be cached in place of content)
+    r = client.get("/p/secret1/")           # tailnet (no CF-* headers), no cookie
+    assert r.status_code == 200
+    assert b"secret content" in r.data
+    assert b"Password required" not in r.data
+
+
+def test_password_page_prompts_over_tunnel(client, drop_home, tmp_path):
+    # Over the public tunnel the same page still demands the password.
+    _mk_static(drop_home, tmp_path, "secret1b", password_hash=auth.hash_password("pw"))
+    r = client.get("/p/secret1b/", headers=_TUNNEL_HDR)   # no cookie
     assert r.status_code == 401
     assert r.headers.get("Cache-Control") == "no-store"
-    assert b"password" in r.data.lower() or b"Password" in r.data
+    assert b"Password required" in r.data
 
 
 def test_wrong_password_shows_error_message(client, drop_home, tmp_path):
@@ -177,7 +186,7 @@ def test_wrong_password_shows_error_message(client, drop_home, tmp_path):
         page_id="secret2", source=src, type="static",
         password_hash=auth.hash_password("right"),
     ))
-    r = client.post("/p/secret2/", data={"password": "wrong"})
+    r = client.post("/p/secret2/", data={"password": "wrong"}, headers=_TUNNEL_HDR)
     assert r.status_code == 401
     # Directional, non-apologetic copy — and HTML-escaped (apostrophe).
     assert b"That password didn" in r.data
@@ -185,8 +194,9 @@ def test_wrong_password_shows_error_message(client, drop_home, tmp_path):
 
 
 def test_login_form_uses_drop_interface_styling(client, drop_home, tmp_path):
+    # The form only appears over the tunnel now, so request it that way.
     _mk_static(drop_home, tmp_path, "styled", password_hash=auth.hash_password("pw"))
-    body = client.get("/p/styled/").data.decode()
+    body = client.get("/p/styled/", headers=_TUNNEL_HDR).data.decode()
     # drop's own interface vocabulary: system Canvas colors, the .ds-primary
     # blue accent, the password glyph, and the "View" verb.
     assert "CanvasText" in body

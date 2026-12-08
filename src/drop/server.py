@@ -816,9 +816,14 @@ def serve_page(page_id: str, filepath: str):
     elif page.name and filepath == page.name:
         filepath = ""
 
-    # Auth check
+    # Auth check — the page password guards the PUBLIC tunnel only. On the
+    # trusted tailnet (no CF-* headers) the page opens without it: tailnet
+    # membership is already the owner's authorization, and a tailnet-only page
+    # has no password at all, so a shared-out page shouldn't suddenly gate the
+    # owner's own tailnet. The password exists to protect the page once its
+    # link reaches the public internet.
     cookie_name = f"drop_auth_{page_id}"
-    if page.password_hash:
+    if page.password_hash and _request_is_external():
         cookie = request.cookies.get(cookie_name)
         if cookie != page.password_hash:
             # 401, not 200: an unauthenticated GET must not look "healthy" to
@@ -901,7 +906,9 @@ def download_page(page_id: str):
         abort(404)
     if _request_is_external() and _is_tailnet_only(page):
         abort(404)
-    if page.password_hash:
+    # Password guards the public tunnel only; served freely on the tailnet
+    # (same stance as serve_page).
+    if page.password_hash and _request_is_external():
         if request.cookies.get(f"drop_auth_{page_id}") != page.password_hash:
             resp = make_response(_login_form(), 401)
             resp.headers["Cache-Control"] = "no-store"

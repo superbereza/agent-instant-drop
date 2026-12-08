@@ -91,9 +91,13 @@ def test_download_tailnet_only_404_over_tunnel(client, drop_home, tmp_path):
     assert client.get("/_download/t1", headers=_TUNNEL_HDR).status_code == 404
 
 
-def test_download_password_page_requires_cookie(client, drop_home, tmp_path):
+def test_download_password_page_gated_over_tunnel_only(client, drop_home, tmp_path):
     _file_page(tmp_path, "p1", password_hash=auth.hash_password("pw"), password="pw")
-    assert client.get("/_download/p1").status_code == 401       # no cookie
-    client.set_cookie("drop_auth_p1", auth.hash_password("pw"))
+    # Tailnet: served freely, no cookie needed (password guards the tunnel).
     r = client.get("/_download/p1")
+    assert r.status_code == 200 and b"hello" in r.data
+    # Over the tunnel: 401 without the cookie, 200 with it.
+    assert client.get("/_download/p1", headers=_TUNNEL_HDR).status_code == 401
+    client.set_cookie("drop_auth_p1", auth.hash_password("pw"))
+    r = client.get("/_download/p1", headers=_TUNNEL_HDR)
     assert r.status_code == 200 and b"hello" in r.data
