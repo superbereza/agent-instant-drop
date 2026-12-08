@@ -56,9 +56,12 @@ def test_server_external_base_falls_back_to_quick_without_managed(drop_home):
     assert server._external_base() == QUICK
 
 
-def test_static_tailnet_base_unchanged_by_managed(drop_home):
+def test_static_tailnet_base_unchanged_by_managed(drop_home, monkeypatch):
     # The dashboard/tailnet base must NOT be hijacked by the managed external URL.
+    # _static_base_url reads config.PUBLIC_URL_FILE (frozen to the real ~/.drop at
+    # import), so point it at the isolated home for a deterministic result.
     tailnet = "https://dev-server-ufo-india.taildc03f0.ts.net:9443"
+    monkeypatch.setattr(cli.config, "PUBLIC_URL_FILE", drop_home / "base_url")
     (drop_home / "base_url").write_text(tailnet + "\n")
     (drop_home / "managed_tunnel").write_text(DOMAIN + "\n")
     result = cli._static_base_url()
