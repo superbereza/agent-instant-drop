@@ -84,6 +84,7 @@ drop stop api
 | `drop index-password [PASS]` | Gate the dashboard with a password **even on the tailnet** (`--clear` → free tailnet enumeration). The dashboard is always 404 over the tunnel regardless. |
 | `drop index-path [SEG]` | Move the dashboard to a secret path `/<SEG>/` (`/`→404); `--random` generates one, `--clear` moves it back to `/`, no args prints the current path. |
 | `drop gallery [on\|off\|status]` | Toggle the dashboard **preview gallery** — a grid of live-iframe previews of every shared link with a list/preview toggle. Off by default. |
+| `drop tunnel url [URL] [--clear]` | Pin a **managed named tunnel** (stable external domain, e.g. `https://drop.powrd.cc`) so external shares become `https://<domain>/p/<id>/`; no args shows it, `--clear` reverts to quick tunnels. See **Stable external domain** below. |
 
 ## Dashboard gate, gallery & the back bar
 
@@ -213,6 +214,46 @@ drop uses cloudflared quick-tunnels to give your app an HTTPS URL.
 - Apps with `--auth`: tunnel always attempted (HTTPS termination for basic auth).
 - cloudflared logs land in `~/.drop/logs/<page_id>.tunnel.log` — no PIPE-buffer hangs (v1 bug fixed).
 - No automatic restart: if cloudflared crashes after `drop start`, `drop stop <app> && drop start <app>` to recover (V3 backlog: named tunnels + watchdog process).
+
+### Stable external domain (managed named tunnel)
+
+Quick-tunnels get a **new random `*.trycloudflare.com` URL on every restart**. For a
+**permanent** external address, front the whole server with a **named** Cloudflare
+tunnel on a domain you own (e.g. `drop.powrd.cc`) and tell drop about it with
+**`drop tunnel url`**. Once pinned, every external share is
+`https://<domain>/p/<id>/` — stable forever — and drop stops spawning quick tunnels.
+
+```bash
+drop tunnel url https://drop.powrd.cc   # pin the managed domain (external base)
+drop tunnel url                         # show the pinned domain (or "none")
+drop tunnel url --clear                 # revert to quick tunnels
+drop tunnel ensure                      # when managed: probe the domain only (no spawn)
+```
+
+Exposure is unchanged: only pages you explicitly share (`--external` / `--public`)
+are reachable on the domain; the dashboard and tailnet-only pages still 404 over it
+(the `CF-*` gate works the same for a named tunnel).
+
+**One-time infra** (per machine, outside drop — drop only records the URL): create a
+named Cloudflare tunnel in a zone whose `cert.pem` is in `~/.cloudflared/`, DNS-route
+the subdomain to it, and run it as an always-on service with ingress
+`<domain> → http://127.0.0.1:<drop-port>`. Then `drop tunnel url https://<domain>`.
+Example (india, zone `powrd.cc`, drop on :8090):
+
+```bash
+cloudflared tunnel create drop
+cloudflared tunnel route dns drop drop.powrd.cc
+# config for THIS tunnel (own file; don't touch a shared config.yml):
+#   tunnel: drop
+#   credentials-file: ~/.cloudflared/<uuid>.json
+#   ingress:
+#     - hostname: drop.powrd.cc
+#       service: http://127.0.0.1:8090
+#     - service: http_status:404
+# run it as a systemd --user service (enable + linger so it survives reboot):
+#   ExecStart=cloudflared tunnel --config ~/.cloudflared/drop.yml run drop
+drop tunnel url https://drop.powrd.cc
+```
 
 ## Publishing Directories (Manifest Required)
 
