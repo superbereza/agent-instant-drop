@@ -119,7 +119,13 @@ def _external_base_url() -> str | None:
     """The public tunnel's base URL (for --external / --public shares), or None
     if no tunnel is known. Unlike `_static_base_url`, this deliberately skips
     the base_url file / tailnet address and reads the tunnel directly:
-    tunnel.json (drop start) → static.tunnel.log (systemd deployment)."""
+    tunnel.json (drop start) → static.tunnel.log (systemd deployment).
+
+    A managed named tunnel (~/.drop/managed_tunnel, e.g. drop.powrd.cc) wins
+    over any recorded quick tunnel."""
+    managed = utils.managed_tunnel_url()
+    if managed:
+        return managed
     base = _drop_base()
     tunnel_json = base / "tunnel.json"
     if tunnel_json.exists():

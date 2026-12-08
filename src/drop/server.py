@@ -575,9 +575,14 @@ def _management_allowed() -> bool:
 
 def _external_base() -> str | None:
     """Public cloudflared tunnel base URL (for external shares), or None.
-    Reads tunnel.json (drop start) then logs/static.tunnel.log (systemd)."""
+    A managed named tunnel (~/.drop/managed_tunnel, e.g. drop.powrd.cc) wins;
+    else reads tunnel.json (drop start) then logs/static.tunnel.log (systemd)."""
     import json
     from .lifecycle.tunnel import _URL_PATTERN
+    from . import utils
+    managed = utils.managed_tunnel_url()
+    if managed:
+        return managed
     base = Path(os.environ.get("DROP_HOME") or Path.home() / ".drop")
     tj = base / "tunnel.json"
     if tj.exists():
