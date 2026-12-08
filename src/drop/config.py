@@ -32,8 +32,10 @@ AUTH_REALM = "drop"
 DEFAULT_AUTH_USER = "drop"
 SCHEMA_VERSION = 2
 
-# Default length of auto-generated static-page passwords (~57 bits at length 10).
-STATIC_PASSWORD_LENGTH = 10
+# Default length of auto-generated static-page passwords (~92 bits at length 16).
+# These shares can sit on the public internet, so the default errs long; they're
+# delivered copy-paste from the Share menu, so typing length isn't a concern.
+STATIC_PASSWORD_LENGTH = 16
 
 # Password-attempt rate limits (used by server.py).
 RL_PER_IP_MAX = 5        # attempts per (remote_addr, page) per window

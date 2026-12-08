@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from drop import storage, server, auth
+from drop import storage, server, auth, config
 
 
 @pytest.fixture
@@ -168,6 +168,39 @@ def test_serve_with_auth_requires_password(client, drop_home, tmp_path):
     assert r.status_code == 401
     assert r.headers.get("Cache-Control") == "no-store"
     assert b"password" in r.data.lower() or b"Password" in r.data
+
+
+def test_wrong_password_shows_error_message(client, drop_home, tmp_path):
+    src = tmp_path / "secret2.html"
+    src.write_text("secret content")
+    storage.add_page(storage.Page(
+        page_id="secret2", source=src, type="static",
+        password_hash=auth.hash_password("right"),
+    ))
+    r = client.post("/p/secret2/", data={"password": "wrong"})
+    assert r.status_code == 401
+    # Directional, non-apologetic copy — and HTML-escaped (apostrophe).
+    assert b"That password didn" in r.data
+    assert b"<script" not in r.data.lower()
+
+
+def test_login_form_uses_drop_interface_styling(client, drop_home, tmp_path):
+    _mk_static(drop_home, tmp_path, "styled", password_hash=auth.hash_password("pw"))
+    body = client.get("/p/styled/").data.decode()
+    # drop's own interface vocabulary: system Canvas colors, the .ds-primary
+    # blue accent, the password glyph, and the "View" verb.
+    assert "CanvasText" in body
+    assert "#0a74e6" in body
+    assert "\U0001F511" in body            # 🔑
+    assert ">View<" in body
+
+
+def test_default_static_password_is_long():
+    # The auto-generated share password errs long (it can face the public
+    # internet). Pin the knob + the generator, with no tunnel dependency.
+    assert config.STATIC_PASSWORD_LENGTH >= 16
+    pw = auth.generate_password(config.STATIC_PASSWORD_LENGTH)
+    assert len(pw) == config.STATIC_PASSWORD_LENGTH
 
 
 def test_serve_with_correct_password_returns_content(client, drop_home, tmp_path):

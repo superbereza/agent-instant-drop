@@ -510,9 +510,9 @@ def _dashboard_response():
         if not index_hash:
             abort(404)
         if not _rate_ok(_client_ip(), "__index__"):
-            return make_response(_login_form("Too many attempts; try again in a minute."), 429)
+            return make_response(_login_form("Too many tries. Wait a minute and try again."), 429)
         if not verify_password(request.form.get("password", ""), index_hash):
-            resp = make_response(_login_form("Invalid password"), 401)
+            resp = make_response(_login_form("That password didn't work. Try again."), 401)
             resp.headers["Cache-Control"] = "no-store"
             return resp
         resp = make_response("", 303)
@@ -724,27 +724,77 @@ def share_endpoint(page_id: str):
 
 # ---- Page serving ----
 
+# Styled to drop's own interface language: system Canvas/CanvasText colors
+# (auto light/dark), the .ds-primary blue accent (#0a74e6 / #4a9bff), the 🔑
+# password glyph, hairline borders and small radii — same vocabulary as the
+# dashboard and the Share menu. The {err} block uses a __ERR__ sentinel so the
+# CSS braces need no escaping; it's filled by _login_form().
 _LOGIN_FORM = """\
 <!doctype html>
-<html><head><meta charset="utf-8"><title>drop — password</title>
-<style>body{{font-family:system-ui;padding:2em;max-width:30em}}
-input{{font-size:1.1em;padding:0.4em;width:100%}}
-button{{padding:0.5em 1em;margin-top:0.5em}}
-.err{{color:#c00;font-weight:bold}}
-</style></head><body>
-<h1>Password required</h1>
-{err}
-<form method="post">
-<input type="password" name="password" placeholder="Password" autofocus>
-<button type="submit">View</button>
-</form>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>drop — password</title>
+<style>
+ html{color-scheme:light dark}
+ *{box-sizing:border-box}
+ body{margin:0;min-height:100vh;background:Canvas;color:CanvasText;
+   font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;
+   display:grid;place-items:center;padding:24px}
+ .card{width:100%;max-width:20rem;padding:28px 26px 22px;text-align:center;
+   border:0.5px solid color-mix(in srgb, CanvasText 16%, transparent);
+   border-radius:14px;background:Canvas;box-shadow:0 10px 34px rgba(0,0,0,.14)}
+ @media (prefers-color-scheme:dark){.card{box-shadow:0 10px 34px rgba(0,0,0,.4)}}
+ .key{font-size:30px;line-height:1;margin:2px 0 14px}
+ h1{margin:0 0 4px;font-size:1.25rem;font-weight:600;letter-spacing:-.01em}
+ .sub{margin:0 0 20px;font-size:13.5px;line-height:1.45;
+   color:color-mix(in srgb, CanvasText 55%, transparent)}
+ form{display:grid;gap:9px}
+ input[type=password]{width:100%;font:inherit;font-size:1rem;text-align:center;
+   padding:12px 14px;color:CanvasText;background:color-mix(in srgb, CanvasText 5%, transparent);
+   border:0.5px solid color-mix(in srgb, CanvasText 20%, transparent);border-radius:10px;
+   outline:none;transition:border-color .15s, box-shadow .15s}
+ input[type=password]::placeholder{color:color-mix(in srgb, CanvasText 45%, transparent)}
+ input[type=password]:focus{border-color:#0a74e6;box-shadow:0 0 0 3px color-mix(in srgb,#0a74e6 22%,transparent)}
+ @media (prefers-color-scheme:dark){
+   input[type=password]:focus{border-color:#4a9bff;box-shadow:0 0 0 3px color-mix(in srgb,#4a9bff 26%,transparent)}}
+ button{font:inherit;font-weight:600;font-size:.95rem;color:#fff;background:#0a74e6;
+   border:0;border-radius:10px;padding:12px 16px;cursor:pointer;transition:filter .15s,transform .02s}
+ @media (prefers-color-scheme:dark){button{background:#4a9bff;color:#06121f}}
+ button:hover{filter:brightness(1.06)}
+ button:active{transform:translateY(1px)}
+ button:focus-visible{outline:2px solid #0a74e6;outline-offset:2px}
+ .err{margin:0 0 14px;font-size:12.5px;text-align:left;color:#d6362c;
+   background:color-mix(in srgb,#d6362c 9%,transparent);
+   border:0.5px solid color-mix(in srgb,#d6362c 32%,transparent);border-radius:9px;padding:8px 11px}
+ @media (prefers-color-scheme:dark){.err{color:#ff5248;
+   background:color-mix(in srgb,#ff5248 12%,transparent);
+   border-color:color-mix(in srgb,#ff5248 34%,transparent)}}
+ .foot{margin-top:18px;font-size:12px;color:color-mix(in srgb, CanvasText 45%, transparent)}
+ .foot b{color:color-mix(in srgb, CanvasText 72%, transparent);font-weight:600}
+ .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+</style>
+</head><body>
+ <main class="card">
+  <div class="key" aria-hidden="true">🔑</div>
+  <h1>Password required</h1>
+  <p class="sub">This drop is password-protected.</p>
+__ERR__
+  <form method="post">
+   <label class="sr-only" for="pw">Password</label>
+   <input id="pw" type="password" name="password" placeholder="Password" autocomplete="current-password" autofocus>
+   <button type="submit">View</button>
+  </form>
+  <p class="foot">Shared with <b>drop</b></p>
+ </main>
 </body></html>
 """
 
 
 def _login_form(error_msg: str = "") -> str:
-    err = f'<p class="err">{html.escape(error_msg)}</p>' if error_msg else ""
-    return _LOGIN_FORM.format(err=err)
+    err = (f'<p class="err" role="alert">{html.escape(error_msg)}</p>'
+           if error_msg else "")
+    return _LOGIN_FORM.replace("__ERR__", err)
 
 
 @app.route("/p/<page_id>/", defaults={"filepath": ""})
@@ -881,11 +931,11 @@ def auth_page(page_id: str, filepath: str):
         abort(404)
 
     if not _rate_ok(_client_ip(), page_id):
-        return make_response(_login_form("Too many attempts; try again in a minute."), 429)
+        return make_response(_login_form("Too many tries. Wait a minute and try again."), 429)
 
     password = request.form.get("password", "")
     if not verify_password(password, page.password_hash):
-        return make_response(_login_form("Invalid password"), 401)
+        return make_response(_login_form("That password didn't work. Try again."), 401)
 
     # Success — set cookie and redirect to GET
     resp = make_response("", 303)
