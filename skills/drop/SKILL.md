@@ -84,7 +84,8 @@ drop stop api
 | `drop index-password [PASS]` | Gate the dashboard with a password **even on the tailnet** (`--clear` → free tailnet enumeration). The dashboard is always 404 over the tunnel regardless. |
 | `drop index-path [SEG]` | Move the dashboard to a secret path `/<SEG>/` (`/`→404); `--random` generates one, `--clear` moves it back to `/`, no args prints the current path. |
 | `drop gallery [on\|off\|status]` | Toggle the dashboard **preview gallery** — a grid of live-iframe previews of every shared link with a list/preview toggle. Off by default. |
-| `drop tunnel url [URL] [--clear]` | Pin a **managed named tunnel** (stable external domain, e.g. `https://drop.powrd.cc`) so external shares become `https://<domain>/p/<id>/`; no args shows it, `--clear` reverts to quick tunnels. See **Stable external domain** below. |
+| `drop tunnel claim [--name L] [--zone Z]` | **Claim a magic stable domain** for this machine (`<adjective>-drop.<zone>` + named tunnel + service + pin) in one go; `drop tunnel release` tears it all down (incl. DNS). See **Stable external domain** below. |
+| `drop tunnel url [URL] [--clear]` | Pin a managed external base **by hand** (when a tunnel is managed some other way); no args shows it, `--clear` reverts to quick tunnels. |
 
 ## Dashboard gate, gallery & the back bar
 
@@ -215,44 +216,42 @@ drop uses cloudflared quick-tunnels to give your app an HTTPS URL.
 - cloudflared logs land in `~/.drop/logs/<page_id>.tunnel.log` — no PIPE-buffer hangs (v1 bug fixed).
 - No automatic restart: if cloudflared crashes after `drop start`, `drop stop <app> && drop start <app>` to recover (V3 backlog: named tunnels + watchdog process).
 
-### Stable external domain (managed named tunnel)
+### Stable external domain — `drop tunnel claim`
 
 Quick-tunnels get a **new random `*.trycloudflare.com` URL on every restart**. For a
-**permanent** external address, front the whole server with a **named** Cloudflare
-tunnel on a domain you own (e.g. `drop.powrd.cc`) and tell drop about it with
-**`drop tunnel url`**. Once pinned, every external share is
-`https://<domain>/p/<id>/` — stable forever — and drop stops spawning quick tunnels.
+**permanent, memorable** external address, let the machine claim its own magic
+subdomain in one command:
 
 ```bash
-drop tunnel url https://drop.powrd.cc   # pin the managed domain (external base)
-drop tunnel url                         # show the pinned domain (or "none")
-drop tunnel url --clear                 # revert to quick tunnels
-drop tunnel ensure                      # when managed: probe the domain only (no spawn)
+drop tunnel claim                       # → https://fabulous-drop.powrd.cc (random magic name)
+drop tunnel claim --name team-drop      # force a specific label
+drop tunnel claim --zone example.com --port 8090   # custom zone / origin port
+drop tunnel release                     # tear it ALL down (service + DNS + tunnel + pin)
 ```
+
+`claim` picks a `<adjective>-drop` label, creates a **named** Cloudflare tunnel,
+routes `<label>.<zone>` DNS to it, installs an always-on service (**systemd --user**
+on Linux, **launchd** on macOS), and pins it as the external base — so every external
+share becomes `https://<label>.<zone>/p/<id>/`, stable forever, and drop stops
+spawning quick tunnels. It's idempotent (re-running self-heals the same name) and
+rolls back cleanly on failure. `release` reverses everything, including deleting the
+DNS CNAME (via the zone cert's API token) — nothing dangling left behind.
+
+**Prerequisite:** the machine needs the zone cert at `~/.cloudflared/cert.pem` — a
+one-time `cloudflared tunnel login` in a browser (or a copied cert). `claim` detects
+its absence and tells you; it never opens a browser itself.
 
 Exposure is unchanged: only pages you explicitly share (`--external` / `--public`)
 are reachable on the domain; the dashboard and tailnet-only pages still 404 over it
 (the `CF-*` gate works the same for a named tunnel).
 
-**One-time infra** (per machine, outside drop — drop only records the URL): create a
-named Cloudflare tunnel in a zone whose `cert.pem` is in `~/.cloudflared/`, DNS-route
-the subdomain to it, and run it as an always-on service with ingress
-`<domain> → http://127.0.0.1:<drop-port>`. Then `drop tunnel url https://<domain>`.
-Example (india, zone `powrd.cc`, drop on :8090):
+**Manual pin** (when a tunnel is managed some other way) — `drop tunnel url`:
 
 ```bash
-cloudflared tunnel create drop
-cloudflared tunnel route dns drop drop.powrd.cc
-# config for THIS tunnel (own file; don't touch a shared config.yml):
-#   tunnel: drop
-#   credentials-file: ~/.cloudflared/<uuid>.json
-#   ingress:
-#     - hostname: drop.powrd.cc
-#       service: http://127.0.0.1:8090
-#     - service: http_status:404
-# run it as a systemd --user service (enable + linger so it survives reboot):
-#   ExecStart=cloudflared tunnel --config ~/.cloudflared/drop.yml run drop
-drop tunnel url https://drop.powrd.cc
+drop tunnel url https://my.domain       # pin an external base by hand
+drop tunnel url                         # show the pinned base (or "none")
+drop tunnel url --clear                 # revert to quick tunnels
+drop tunnel ensure                      # when managed: probe the domain only (no spawn)
 ```
 
 ## Publishing Directories (Manifest Required)
