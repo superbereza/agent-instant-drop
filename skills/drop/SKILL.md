@@ -14,6 +14,14 @@ tunnel and protects it with an auto-password. `--public` = served externally
 with **no** password (explicit opt-out). The server enforces this: **no password
 ⇒ not reachable from the internet.** (Apps are unchanged: basic auth by default.)
 
+**The page password guards the public tunnel only.** Over your **tailnet** an
+`--external` page opens **without** the password — tailnet membership is already
+your authorization, and a tailnet-only page has no password either, so sharing a
+page out never makes it suddenly prompt on your own devices. The password form
+only ever appears over the tunnel. (On a **shared** tailnet this means a page
+password doesn't hide the page from other tailnet peers — use an index password
+or tailnet ACLs for that.)
+
 > **Invoking `drop`:** call `drop` directly. It builds its own venv on first run, so there's no separate setup step.
 
 ## Quick Start

@@ -74,14 +74,19 @@ def test_pdf_tailnet_only_view_404_over_tunnel(client, drop_home, tmp_path):
     assert client.get("/p/priv/", headers=_TUNNEL_HDR).status_code == 404
 
 
-def test_pdf_view_requires_auth_cookie(client, drop_home, tmp_path):
-    # A password-protected PDF with no cookie must 401, not leak the bytes.
+def test_pdf_view_requires_auth_cookie_over_tunnel(client, drop_home, tmp_path):
+    # A password PDF guards the public tunnel: over the tunnel with no cookie it
+    # must 401, not leak the bytes; on the tailnet it opens freely.
     _pdf_page(tmp_path, "sec", password_hash=auth.hash_password("pw"), password="pw")
-    r = client.get("/p/sec/")
+    r = client.get("/p/sec/", headers=_TUNNEL_HDR)
     assert r.status_code == 401
     assert b"%PDF" not in r.data
+    # Tailnet: served freely, no cookie.
+    tn = client.get("/p/sec/")
+    assert tn.status_code == 200 and tn.data == _PDF_BYTES
+    # Over the tunnel with the cookie: served.
     client.set_cookie("drop_auth_sec", auth.hash_password("pw"))
-    ok = client.get("/p/sec/")
+    ok = client.get("/p/sec/", headers=_TUNNEL_HDR)
     assert ok.status_code == 200
     assert ok.headers["Content-Type"].startswith("application/pdf")
     assert ok.data == _PDF_BYTES

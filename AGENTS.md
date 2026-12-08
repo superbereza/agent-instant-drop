@@ -56,7 +56,9 @@ drop stop                               # stop the server
 Static pages are **tailnet-only by default** (no password; the server 404s any
 request that arrives over the public tunnel). Pass `--external` to share one out
 (tunnel link + auto-password), or `--public` for an external link with no
-password. **No password ⇒ not reachable from the internet.** Apps keep basic
+password. **No password ⇒ not reachable from the internet.** The page password
+**guards the public tunnel only** — over your tailnet an `--external` page opens
+without it (the login form appears only over the tunnel). Apps keep basic
 auth by default. Read the skill for the full command set, options, and details.
 ## Maintainer note
 
