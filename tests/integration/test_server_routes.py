@@ -195,13 +195,11 @@ def test_login_form_uses_drop_interface_styling(client, drop_home, tmp_path):
     assert ">View<" in body
 
 
-def test_default_static_password_is_long(client, drop_home, tmp_path):
-    # The auto-generated share password errs long (public-internet exposure).
+def test_default_static_password_is_long():
+    # The auto-generated share password errs long (it can face the public
+    # internet). Pin the knob + the generator, with no tunnel dependency.
     assert config.STATIC_PASSWORD_LENGTH >= 16
-    _mk_static(drop_home, tmp_path, "sharelen")
-    r = client.post("/_share/sharelen", json={"action": "publish_password"})
-    assert r.status_code == 200
-    pw = r.get_json()["password"]
+    pw = auth.generate_password(config.STATIC_PASSWORD_LENGTH)
     assert len(pw) == config.STATIC_PASSWORD_LENGTH
 
 
