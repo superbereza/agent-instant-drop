@@ -164,3 +164,21 @@ def test_delete_404_over_tunnel_keeps_page(client, drop_home, tmp_path):
     _mk(drop_home, tmp_path, "d2")
     assert _post(client, "d2", "delete", hdr=_TUNNEL_HDR).status_code == 404
     assert storage.get_page("d2") is not None
+
+
+# ---- managed named tunnel (drop.powrd.cc): external_url uses the domain,
+#      gate unchanged (tailnet-only pages still 404 over the tunnel) ----
+
+def test_managed_tunnel_external_url_uses_domain(client, drop_home, tmp_path):
+    _mk(drop_home, tmp_path, "m1")
+    (drop_home / "managed_tunnel").write_text("https://drop.powrd.cc\n")
+    j = _post(client, "m1", "publish_public").json
+    assert j["state"] == "C"
+    assert j["external_url"] == "https://drop.powrd.cc/p/m1/"
+    assert client.get("/p/m1/", headers=_TUNNEL_HDR).status_code == 200
+
+
+def test_managed_tunnel_tailnet_page_still_404_over_tunnel(client, drop_home, tmp_path):
+    _mk(drop_home, tmp_path, "m2")  # not public, no password → tailnet-only
+    (drop_home / "managed_tunnel").write_text("https://drop.powrd.cc\n")
+    assert client.get("/p/m2/", headers=_TUNNEL_HDR).status_code == 404
