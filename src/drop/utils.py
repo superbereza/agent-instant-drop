@@ -143,6 +143,26 @@ def get_external_ip(timeout: float = 2.0) -> str | None:
     return None
 
 
+def managed_tunnel_url() -> str | None:
+    """The managed external tunnel's base URL, or None.
+
+    The presence of ``~/.drop/managed_tunnel`` means a stable *named* Cloudflare
+    tunnel (e.g. ``https://drop.powrd.cc``) is managed OUTSIDE drop (its own
+    always-on service): this URL is the authoritative external base, and drop
+    must not spawn or rotate a quick ``*.trycloudflare.com`` tunnel. It takes
+    precedence over ``tunnel.json`` everywhere the external base is computed.
+
+    DROP_HOME is read dynamically (not ``config.DROP_HOME``, which is frozen at
+    import) so tests and per-invocation overrides see the right home.
+    """
+    base = Path(os.environ.get("DROP_HOME") or Path.home() / ".drop")
+    try:
+        url = (base / "managed_tunnel").read_text().strip()
+    except OSError:
+        return None
+    return url.rstrip("/") or None
+
+
 def get_local_ip() -> str:
     """Local LAN IP (best-effort via UDP connect trick). Falls back to 127.0.0.1."""
     try:
