@@ -198,10 +198,11 @@ def test_login_form_uses_drop_interface_styling(client, drop_home, tmp_path):
     _mk_static(drop_home, tmp_path, "styled", password_hash=auth.hash_password("pw"))
     body = client.get("/p/styled/", headers=_TUNNEL_HDR).data.decode()
     # drop's own interface vocabulary: system Canvas colors, the .ds-primary
-    # blue accent, the password glyph, and the "View" verb.
+    # blue accent, the drawn key glyph (SVG, not emoji), and the "View" verb.
     assert "CanvasText" in body
     assert "#0a74e6" in body
-    assert "\U0001F511" in body            # 🔑
+    assert "\U0001F511" not in body        # no 🔑 emoji — it's a drawn SVG now
+    assert '<div class="key"' in body and "<svg" in body
     assert ">View<" in body
 
 
@@ -518,14 +519,21 @@ def test_back_bar_not_injected_over_tunnel(client, drop_home, tmp_path):
     assert "<p>content</p>" in body
 
 
-def test_back_bar_not_injected_into_non_html(client, drop_home, tmp_path):
+def test_non_html_streams_raw_externally_and_via_raw_query(client, drop_home, tmp_path):
+    # Non-HTML is wrapped in the pill shell on the tailnet (see test_view_shell),
+    # but the raw bytes never get a bar: over the public tunnel it streams as-is,
+    # and on the tailnet ?raw=1 streams as-is (what the shell's embed loads).
     src = tmp_path / "data.json"
     src.write_text('{"a":1}')
     storage.add_page(storage.Page(page_id="bbjson", source=src, type="static",
                                   name="d", is_public=True))
-    body = client.get("/p/bbjson/d/").data.decode()
-    assert "← drop" not in body
-    assert '{"a":1}' in body
+    ext = client.get("/p/bbjson/d/",
+                     headers={"CF-Connecting-IP": "203.0.113.1", "CF-Ray": "r-1"})
+    assert "← drop" not in ext.data.decode()
+    assert '{"a":1}' in ext.data.decode()
+    raw = client.get("/p/bbjson/d/?raw=1")
+    assert "← drop" not in raw.data.decode()
+    assert '{"a":1}' in raw.data.decode()
 
 
 # Share + Download icons (Task 3)
@@ -541,25 +549,30 @@ def test_bar_has_share_and_download_icons(client, drop_home, tmp_path):
 
 
 def test_gallery_list_download_only_for_static(client, drop_home, tmp_path):
+    # Download now lives in the card's ⋯ menu (client-rendered). A static page's
+    # Share info reports it downloadable; an app has no Share surface (404), so
+    # no download — same end state as before, moved behind the menu.
     s = tmp_path / "s.html"
     s.write_text("<h1>s</h1>")
     storage.add_page(storage.Page(page_id="stat", source=s, type="static"))
     storage.add_page(storage.Page(
         page_id="app1", source=tmp_path / "app1", type="app", run_cmd="sleep 1"))
-    body = client.get("/?view=list").get_data(as_text=True)
-    assert 'href="/_download/stat"' in body
-    assert 'href="/_download/app1"' not in body    # apps have no download
+    assert client.get("/_share/stat").get_json()["downloadable"] is True
+    assert client.get("/_share/app1").status_code == 404
 
 
-def test_gallery_cards_have_download_and_share(client, drop_home, tmp_path):
+def test_gallery_cards_have_trash_and_overflow(client, drop_home, tmp_path):
     (drop_home / "gallery.on").touch()
     s = tmp_path / "s.html"
     s.write_text("<h1>s</h1>")
     storage.add_page(storage.Page(page_id="stat", source=s, type="static"))
     body = client.get("/?view=preview").get_data(as_text=True)
     assert "<iframe" in body                      # really the preview grid
-    assert 'href="/_download/stat"' in body
-    assert 'data-share-trigger="stat"' in body
+    assert 'data-trash="stat"' in body            # trash on the card
+    assert 'data-share-trigger="stat"' in body    # ⋯ overflow opens the menu
+    assert 'data-menu="card"' in body
+    # Download is in the menu now, not a direct card icon.
+    assert 'class="ds-download" href="/_download/stat"' not in body
 
 
 # Date sort (Task 4)

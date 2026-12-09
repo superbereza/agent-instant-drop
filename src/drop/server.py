@@ -223,6 +223,38 @@ def _markdown_page(text: str, title: str) -> str:
     return _MD_TEMPLATE.format(title=html.escape(title), body=body)
 
 
+_VIEW_SHELL_TMPL = """\
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title}</title>
+<style>
+ html,body{{margin:0;height:100%;background:Canvas}}
+ .ds-view{{position:fixed;inset:0;width:100vw;height:100vh;border:0;display:block}}
+ img.ds-view{{object-fit:contain;background:Canvas}}
+</style>
+</head><body>
+{inner}
+</body></html>
+"""
+
+
+def _view_shell(page_id: str, raw_url: str, mime: str, title: str,
+                with_share: bool) -> str:
+    """A thin HTML page that embeds a non-HTML file (PDF/image/…) and carries the
+    floating pills, so back/share/download reach every page type. The embed loads
+    the raw bytes from `raw_url` (same page + ?raw=1); Range is preserved there."""
+    src = html.escape(raw_url)
+    t = html.escape(title)
+    if mime.startswith("image/"):
+        inner = f'<img class="ds-view" src="{src}" alt="{t}">'
+    else:
+        inner = f'<iframe class="ds-view" src="{src}" title="{t}"></iframe>'
+    doc = _VIEW_SHELL_TMPL.format(title=t, inner=inner)
+    return _inject_back_bar(doc, page_id, with_share)
+
+
 def _page_url(pid: str, page) -> str:
     return f"/p/{pid}/{page.name}/" if page.name else f"/p/{pid}/"
 
@@ -238,6 +270,36 @@ _DOWNLOAD_SVG = (
     'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
     '<path d="M12 4v11"/><path d="M8.5 11.5 12 15l3.5-3.5"/><path d="M5 20h14"/></svg>'
 )
+# Icons below use SINGLE-quoted attributes so the same markup is safe inside both
+# Python f-strings and JS double-quoted string literals (the Share menu embeds them).
+_TRASH_SVG = (
+    "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.7' "
+    "stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'>"
+    "<path d='M4 7h16'/><path d='M10 11v6'/><path d='M14 11v6'/>"
+    "<path d='M6 7l1 13a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-13'/><path d='M9 7V4h6v3'/></svg>"
+)
+_KEY_SVG = (
+    "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.7' "
+    "stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'>"
+    "<circle cx='8' cy='15' r='4.2'/><path d='M11 12 20 3'/><path d='M16.5 6.5 19 9'/>"
+    "<path d='M14.5 8.5 16.5 10.5'/></svg>"
+)
+_LOCK_SVG = (
+    "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.7' "
+    "stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'>"
+    "<rect x='5' y='11' width='14' height='9' rx='2'/><path d='M8 11V8a4 4 0 0 1 8 0v3'/></svg>"
+)
+_GLOBE_SVG = (
+    "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.7' "
+    "stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'>"
+    "<circle cx='12' cy='12' r='8.5'/><path d='M3.5 12h17'/>"
+    "<path d='M12 3.5c2.6 2.6 2.6 14.4 0 17c-2.6-2.6-2.6-14.4 0-17z'/></svg>"
+)
+_DOTS_SVG = (
+    "<svg viewBox='0 0 24 24' fill='currentColor' stroke='none' aria-hidden='true'>"
+    "<circle cx='5' cy='12' r='1.5'/><circle cx='12' cy='12' r='1.5'/>"
+    "<circle cx='19' cy='12' r='1.5'/></svg>"
+)
 
 
 def _share_trigger(pid: str) -> str:
@@ -252,9 +314,22 @@ def _download_ctl(pid: str) -> str:
 
 
 def _acts(pid: str, is_static: bool) -> str:
-    """Download (static only), then Share — left to right."""
+    """Page-bar controls: Download (static only), then Share — left to right."""
     dl = _download_ctl(pid) if is_static else ""
     return f'<span class="ds-acts">{dl}{_share_trigger(pid)}</span>'
+
+
+def _card_ctls(pid: str) -> str:
+    """Dashboard card/row controls: a trash (delete, confirmed in the JS) on the
+    card, plus a three-dots overflow that opens the Share menu in 'card' mode
+    (that menu carries Download; delete lives on the card trash, not the menu)."""
+    e = html.escape(pid)
+    trash = (f'<button class="ds-trash" type="button" data-trash="{e}" '
+             f'title="Delete" aria-label="Delete">{_TRASH_SVG}</button>')
+    dots = (f'<button class="ds-dots ds-share-trigger" type="button" '
+            f'data-share-trigger="{e}" data-menu="card" aria-haspopup="menu" '
+            f'aria-expanded="false" title="More" aria-label="More">{_DOTS_SVG}</button>')
+    return f'<span class="ds-acts">{trash}{dots}</span>'
 
 
 def _sorted_pages(pages: dict, sort: str) -> dict:
@@ -287,7 +362,7 @@ def _list_items(pages) -> str:
             '<li style="display:flex;align-items:center;justify-content:space-between;gap:1em">'
             f'<span><a href="{html.escape(url)}">{html.escape(label)}</a>'
             f"{' — ' + html.escape(desc) if desc else ''}</span>"
-            f'{_acts(pid, page.type == "static")}'
+            f'{_card_ctls(pid)}'
             "</li>"
         )
     return "<ul>" + "".join(items) + "</ul>"
@@ -316,7 +391,7 @@ def _render_gallery(pages, view: str, sort: str = "desc") -> str:
             label = page.name or pid
             url = _page_url(pid, page)
             desc = f'<div class="desc">{html.escape(page.description)}</div>' if page.description else ""
-            trigger = _acts(pid, page.type == "static")
+            trigger = _card_ctls(pid)
             cards.append(
                 '<div class="card">'
                 '<div class="head" style="display:flex;align-items:flex-start;'
@@ -337,22 +412,30 @@ _SHARE_ASSET = r'''<!--drop-share-asset-->
  /* --ds-ink / --ds-bg default to the browser theme (system colors); the init
     JS overrides them on <html> to the host page's sampled bg + a contrasting
     ink (#000/#fff) when the page has a solid background. */
- .ds-bar{position:fixed;top:0;left:0;right:0;z-index:2147483646;display:flex;
-   align-items:center;justify-content:space-between;gap:1em;padding:6px 12px;
+ /* Two floating oval pills (not a full-width plank): a '← drop' pill top-left
+    and a download+share bubble top-right. Each is fixed to its own corner. */
+ .ds-pill{position:fixed;top:12px;z-index:2147483646;display:inline-flex;
+   align-items:center;gap:2px;padding:5px 7px;border-radius:999px;
    font:13.5px/1.4 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;
-   background:color-mix(in srgb, var(--ds-bg,Canvas) 72%, transparent);
+   background:color-mix(in srgb, var(--ds-bg,Canvas) 80%, transparent);
    -webkit-backdrop-filter:saturate(180%) blur(14px);backdrop-filter:saturate(180%) blur(14px);
-   border-bottom:0.5px solid color-mix(in srgb, var(--ds-ink,CanvasText) 18%, transparent);color:var(--ds-ink,CanvasText)}
+   border:0.5px solid color-mix(in srgb, var(--ds-ink,CanvasText) 16%, transparent);
+   box-shadow:0 4px 16px rgba(0,0,0,.15);color:var(--ds-ink,CanvasText)}
+ .ds-pill-l{left:12px;padding:6px 14px}
+ .ds-pill-r{right:12px}
  @supports not (background: color-mix(in srgb, red 50%, transparent)){
-   .ds-bar{background:rgba(245,245,247,.9)}}
- .ds-bar a.ds-home{color:color-mix(in srgb, var(--ds-ink,CanvasText) 60%, transparent);text-decoration:none}
- .ds-bar a.ds-home:hover{color:var(--ds-ink,CanvasText)}
+   .ds-pill{background:rgba(245,245,247,.92)}}
+ .ds-pill a.ds-home{color:color-mix(in srgb, var(--ds-ink,CanvasText) 72%, transparent);
+   text-decoration:none;font-weight:500}
+ .ds-pill a.ds-home:hover{color:var(--ds-ink,CanvasText)}
  .ds-acts{display:inline-flex;align-items:center;gap:2px}
- .ds-share-trigger,.ds-download{display:inline-flex;align-items:center;justify-content:center;
+ .ds-share-trigger,.ds-download,.ds-trash,.ds-dots{display:inline-flex;align-items:center;justify-content:center;
    width:30px;height:30px;padding:0;border-radius:8px;cursor:pointer;background:transparent;
    border:0;text-decoration:none;color:color-mix(in srgb, var(--ds-ink,CanvasText) 60%, transparent)}
- .ds-share-trigger svg,.ds-download svg{width:17px;height:17px}
- .ds-share-trigger:hover,.ds-download:hover{color:var(--ds-ink,CanvasText);background:color-mix(in srgb, var(--ds-ink,CanvasText) 8%, transparent)}
+ .ds-share-trigger svg,.ds-download svg,.ds-trash svg,.ds-dots svg{width:17px;height:17px}
+ .ds-share-trigger:hover,.ds-download:hover,.ds-trash:hover,.ds-dots:hover{color:var(--ds-ink,CanvasText);background:color-mix(in srgb, var(--ds-ink,CanvasText) 8%, transparent)}
+ .ds-trash.ds-armed{color:#d6362c;background:color-mix(in srgb,#d6362c 12%,transparent)}
+ @media (prefers-color-scheme:dark){.ds-trash.ds-armed{color:#ff5248;background:color-mix(in srgb,#ff5248 15%,transparent)}}
  .ds-pop{position:fixed;z-index:2147483647;width:248px;
    font:13.5px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;
    color:var(--ds-ink,CanvasText);background:color-mix(in srgb, var(--ds-bg,Canvas) 90%, transparent);
@@ -365,6 +448,7 @@ _SHARE_ASSET = r'''<!--drop-share-asset-->
  .ds-name{font-weight:600;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
  .ds-state{display:flex;align-items:center;gap:5px;margin-top:2px;
    color:color-mix(in srgb, var(--ds-ink,CanvasText) 55%, transparent);font-size:12px}
+ .ds-state svg{width:13px;height:13px;flex:none}
  .ds-state.ds-warn{color:#d6362c}
  @media (prefers-color-scheme:dark){.ds-state.ds-warn{color:#ff6a60}}
  .ds-sep{height:0.5px;background:color-mix(in srgb, var(--ds-ink,CanvasText) 14%, transparent);margin:4px 0}
@@ -404,17 +488,23 @@ _SHARE_ASSET = r'''<!--drop-share-asset-->
   var toastEl=null,tT=null;
   function toast(m){if(!toastEl){toastEl=document.createElement("div");toastEl.className="ds-toast";document.body.appendChild(toastEl);}toastEl.textContent=m;toastEl.classList.add("ds-show");clearTimeout(tT);tT=setTimeout(function(){toastEl.classList.remove("ds-show");},1500);}
   function copy(v){try{navigator.clipboard&&navigator.clipboard.writeText(v);}catch(e){} toast("Copied");}
-  var CHIP={A:["🔒","Tailnet only",""],B:["🔑","Password-protected",""],C:["🌐","Public on the internet","ds-warn"]};
+  var CHIP={A:["__LOCK_SVG__","Tailnet only",""],B:["__KEY_SVG__","Password-protected",""],C:["__GLOBE_SVG__","Public on the internet","ds-warn"]};
   function linkRow(label,val){return '<button class="ds-row" data-copy="'+esc(val)+'"><span class="ds-t"><span class="ds-lbl">'+esc(label)+'</span><span class="ds-sub ds-mono">'+esc(val)+'</span></span><span class="ds-copy">⧉</span></button>';}
   function actRow(action,label,cls,sub){return '<button class="ds-row'+(cls?" "+cls:"")+'" data-action="'+action+'"><span class="ds-t"><span class="ds-lbl">'+esc(label)+'</span>'+(sub?'<span class="ds-sub">'+esc(sub)+'</span>':'')+'</span></button>';}
+  function dlRow(){return '<a class="ds-row" href="/_download/'+encodeURIComponent(curId)+'" download><span class="ds-t"><span class="ds-lbl">Download</span></span></a>';}
   function render(info){
+    // 'card' mode (the dashboard three-dots): add a Download row, and drop the
+    // Delete row — on the dashboard delete is the card's own trash button.
+    var card=curMode==="card";
+    function del(){return card?"":'<div class="ds-sep"></div>'+actRow("delete","Delete link","ds-danger");}
     var c=CHIP[info.state]||CHIP.A;
     var h='<div class="ds-head"><div class="ds-name">'+esc(info.name)+'</div><div class="ds-state '+c[2]+'">'+c[0]+' <span>'+esc(c[1])+'</span></div></div>';
+    if(card&&info.downloadable){h+='<div class="ds-sep"></div>'+dlRow();}
     if(info.state==="A"){
       h+='<div class="ds-sep"></div>'+linkRow("Tailnet link",info.tailnet_url)+'<div class="ds-sep"></div>'
        +actRow("publish_password","Publish with password","ds-primary")
        +actRow("publish_public","Publish publicly","","Anyone with the link can open it")
-       +'<div class="ds-sep"></div>'+actRow("delete","Delete link","ds-danger");
+       +del();
     }else if(info.state==="B"){
       h+='<div class="ds-sep"></div>'+linkRow("External link",info.external_url);
       if(info.password_known&&info.password){h+=linkRow("Password",info.password);}
@@ -423,22 +513,23 @@ _SHARE_ASSET = r'''<!--drop-share-asset-->
        +actRow("make_public","Make public","","Removes the password")
        +actRow("unshare","Stop external sharing")
        +'<div class="ds-sep"></div>'+linkRow("Tailnet link",info.tailnet_url)
-       +'<div class="ds-sep"></div>'+actRow("delete","Delete link","ds-danger");
+       +del();
     }else{
       h+='<div class="ds-sep"></div>'+linkRow("External link",info.external_url)
        +actRow("enable_password","Add password","ds-primary")
        +actRow("unshare","Stop external sharing")
        +'<div class="ds-sep"></div>'+linkRow("Tailnet link",info.tailnet_url)
-       +'<div class="ds-sep"></div>'+actRow("delete","Delete link","ds-danger");
+       +del();
     }
     return h;
   }
-  var pop=null,curId=null,curTrigger=null,confirmDel=false;
-  function close(){if(pop){pop.remove();pop=null;curId=null;curTrigger=null;confirmDel=false;}if(curTrigger)curTrigger.setAttribute("aria-expanded","false");}
+  var pop=null,curId=null,curTrigger=null,curMode=null,confirmDel=false;
+  function disarmTrash(){var a=document.querySelectorAll('[data-trash].ds-armed');for(var i=0;i<a.length;i++){a[i].classList.remove("ds-armed");a[i].title="Delete";}}
+  function close(){if(pop){pop.remove();pop=null;curId=null;curTrigger=null;curMode=null;confirmDel=false;}if(curTrigger)curTrigger.setAttribute("aria-expanded","false");}
   function place(trigger){var r=trigger.getBoundingClientRect();pop.style.top=(r.bottom+6)+"px";var right=window.innerWidth-r.right;pop.style.right=Math.max(8,right)+"px";}
   function openFor(trigger){
     var id=trigger.getAttribute("data-share-trigger");
-    close();curTrigger=trigger;curId=id;confirmDel=false;
+    close();curTrigger=trigger;curId=id;curMode=trigger.getAttribute("data-menu");confirmDel=false;
     pop=document.createElement("div");pop.className="ds-pop";pop.setAttribute("role","menu");
     pop.innerHTML='<div class="ds-head"><div class="ds-sub">…</div></div>';
     document.body.appendChild(pop);place(trigger);trigger.setAttribute("aria-expanded","true");
@@ -447,10 +538,23 @@ _SHARE_ASSET = r'''<!--drop-share-asset-->
   function post(action){
     fetch("/_share/"+encodeURIComponent(curId),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:action})})
      .then(function(r){if(r.status===503){toast("External sharing unavailable (no tunnel)");return null;}return r.json();})
-     .then(function(info){if(!info)return;if(info.deleted){var onBar=curTrigger&&curTrigger.closest(".ds-bar");close();if(onBar){var home=document.querySelector(".ds-home");location.href=home?home.getAttribute("href"):"/";}else{location.reload();}return;}confirmDel=false;if(pop){pop.innerHTML=render(info);if(curTrigger)place(curTrigger);}})
+     .then(function(info){if(!info)return;if(info.deleted){var onBar=curTrigger&&curTrigger.closest(".ds-float");close();if(onBar){var home=document.querySelector(".ds-home");location.href=home?home.getAttribute("href"):"/";}else{location.reload();}return;}confirmDel=false;if(pop){pop.innerHTML=render(info);if(curTrigger)place(curTrigger);}})
      .catch(function(){toast("Action failed");});
   }
+  function trashDelete(pid,btn){
+    fetch("/_share/"+encodeURIComponent(pid),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"delete"})})
+     .then(function(r){return r.json();}).then(function(info){
+       if(info&&info.deleted){var host=btn.closest(".card")||btn.closest("li");if(host){host.remove();}else{location.reload();}toast("Deleted");}
+       else{toast("Delete failed");}
+     }).catch(function(){toast("Delete failed");});
+  }
   document.addEventListener("click",function(e){
+    // Card trash: first click arms (turns red), second click deletes with confirm.
+    var trash=e.target.closest("[data-trash]");
+    if(trash){e.preventDefault();
+      if(!trash.classList.contains("ds-armed")){disarmTrash();trash.classList.add("ds-armed");trash.title="Click again to delete";return;}
+      var pid=trash.getAttribute("data-trash");trash.classList.remove("ds-armed");trash.title="Delete";trashDelete(pid,trash);return;}
+    disarmTrash();
     var trig=e.target.closest("[data-share-trigger]");
     if(trig){e.preventDefault();if(pop&&curTrigger===trig){close();}else{openFor(trig);}return;}
     if(pop&&!e.target.closest(".ds-pop")){close();return;}
@@ -465,18 +569,26 @@ _SHARE_ASSET = r'''<!--drop-share-asset-->
 })();
 </script>
 '''
+# Inject the drawn icons into the Share-menu asset (sentinels keep the JS a plain
+# literal; the SVGs use single-quoted attrs so they sit safely in the JS strings).
+_SHARE_ASSET = (_SHARE_ASSET
+                .replace("__LOCK_SVG__", _LOCK_SVG)
+                .replace("__KEY_SVG__", _KEY_SVG)
+                .replace("__GLOBE_SVG__", _GLOBE_SVG))
 
 
 def _bar(page_id: str, with_share: bool) -> str:
     """The fixed, unobtrusive top bar: '← drop' (to the dashboard) on the left,
     and — only when management is allowed — a Share trigger on the right (wired
     by _SHARE_ASSET)."""
-    acts = _acts(page_id, True) if with_share else ""   # serve_page is static-only
-    return (
-        '<div class="ds-bar">'
-        f'<a class="ds-home" href="{html.escape(_dashboard_url())}">← drop</a>'
-        f'{acts}</div>'
-    )
+    home = html.escape(_dashboard_url())
+    left = (f'<div class="ds-pill ds-pill-l">'
+            f'<a class="ds-home" href="{home}">← drop</a></div>')
+    # serve_page is static-only, so the right pill (download + share) appears
+    # whenever management is allowed.
+    right = (f'<div class="ds-pill ds-pill-r">{_acts(page_id, True)}</div>'
+             if with_share else "")
+    return f'<div class="ds-float">{left}{right}</div>'
 
 
 def _inject_back_bar(markup: str, page_id: str, with_share: bool) -> str:
@@ -628,6 +740,10 @@ def _share_info(page_id: str, page) -> dict:
         "name": page.name or page_id,
         "tailnet_url": request.host_url.rstrip("/") + suffix,
         "password_known": bool(page.password),
+        # The Share endpoint is static-only, so anything reaching here is
+        # downloadable (file → attachment, folder → zip). The card-mode menu
+        # shows a Download row when this is true.
+        "downloadable": True,
     }
     if state in ("B", "C"):
         base = _external_base()
@@ -745,7 +861,8 @@ _LOGIN_FORM = """\
    border:0.5px solid color-mix(in srgb, CanvasText 16%, transparent);
    border-radius:14px;background:Canvas;box-shadow:0 10px 34px rgba(0,0,0,.14)}
  @media (prefers-color-scheme:dark){.card{box-shadow:0 10px 34px rgba(0,0,0,.4)}}
- .key{font-size:30px;line-height:1;margin:2px 0 14px}
+ .key{line-height:0;margin:2px 0 14px;color:color-mix(in srgb, CanvasText 55%, transparent)}
+ .key svg{width:34px;height:34px}
  h1{margin:0 0 4px;font-size:1.25rem;font-weight:600;letter-spacing:-.01em}
  .sub{margin:0 0 20px;font-size:13.5px;line-height:1.45;
    color:color-mix(in srgb, CanvasText 55%, transparent)}
@@ -776,7 +893,7 @@ _LOGIN_FORM = """\
 </style>
 </head><body>
  <main class="card">
-  <div class="key" aria-hidden="true">🔑</div>
+  <div class="key" aria-hidden="true">__KEY_SVG__</div>
   <h1>Password required</h1>
   <p class="sub">This drop is password-protected.</p>
 __ERR__
@@ -794,7 +911,7 @@ __ERR__
 def _login_form(error_msg: str = "") -> str:
     err = (f'<p class="err" role="alert">{html.escape(error_msg)}</p>'
            if error_msg else "")
-    return _LOGIN_FORM.replace("__ERR__", err)
+    return _LOGIN_FORM.replace("__ERR__", err).replace("__KEY_SVG__", _KEY_SVG)
 
 
 @app.route("/p/<page_id>/", defaults={"filepath": ""})
@@ -880,6 +997,21 @@ def serve_page(page_id: str, filepath: str):
         except OSError:
             abort(404)
         resp = make_response(_inject_back_bar(markup, page_id, _management_allowed()), 200)
+        resp.headers["Content-Type"] = "text/html; charset=utf-8"
+        return resp
+
+    # Non-HTML single-file view on the tailnet: wrap the file in a thin shell so
+    # the floating pills appear on PDFs, images and other files too — not just
+    # HTML. The shell's <iframe>/<img> loads the raw bytes at ?raw=1 (Range
+    # preserved), and /_download still serves the real file. Streamed as-is when:
+    # raw=1 (the embed itself), over the public tunnel, the page opts out, or the
+    # target is a folder sub-asset (fetched by that page's own HTML, not a view).
+    if (not request.args.get("raw") and getattr(page, "back_bar", True)
+            and mime != "text/html" and not _request_is_external()
+            and page.source.is_file()):
+        shell = _view_shell(page_id, request.path + "?raw=1", mime,
+                            page.name or target.stem, _management_allowed())
+        resp = make_response(shell, 200)
         resp.headers["Content-Type"] = "text/html; charset=utf-8"
         return resp
     return send_file(str(target), mimetype=mime)
