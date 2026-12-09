@@ -717,9 +717,83 @@ def _dashboard_ok():
             controls=_sort_control(sort, None),
             listing=_list_items(pages) if pages else "<p>No pages published.</p>")
     body = body + _SHARE_ASSET
+    # The OTP enroll control is a management surface → tailnet + management only
+    # (its /_index-otp calls 404 over the tunnel, so never render it there).
+    if not _request_is_external() and _management_allowed():
+        body = body + _otp_control()
     resp = make_response(body, 200)
     resp.headers["Cache-Control"] = "no-store"
     return resp
+
+
+def _otp_control() -> str:
+    """A floating 'External access (OTP)' control for the tailnet dashboard:
+    toggle enrollment, reveal the QR + otpauth:// string + secret for 1Password
+    / Google Authenticator."""
+    on = "1" if otp.is_enabled() else ""
+    return _OTP_CONTROL.replace("__ON__", on)
+
+
+_OTP_CONTROL = """\
+<style>
+ .ds-otpc{position:fixed;left:12px;bottom:12px;z-index:50;font-family:system-ui}
+ .ds-otpc .tgl{font:inherit;font-size:12.5px;cursor:pointer;display:inline-flex;gap:7px;align-items:center;
+   padding:7px 12px;border-radius:999px;background:Canvas;color:CanvasText;
+   border:0.5px solid color-mix(in srgb, CanvasText 22%, transparent);box-shadow:0 1px 5px rgba(0,0,0,.08)}
+ .ds-otpc .dot{width:8px;height:8px;border-radius:50%;background:color-mix(in srgb, CanvasText 30%, transparent)}
+ .ds-otpc.on .dot{background:#1ca45c}
+ .ds-otpc .pop{position:absolute;left:0;bottom:44px;width:300px;max-width:80vw;padding:16px;border-radius:12px;
+   background:Canvas;color:CanvasText;border:0.5px solid color-mix(in srgb, CanvasText 18%, transparent);
+   box-shadow:0 12px 34px rgba(0,0,0,.22);text-align:center}
+ .ds-otpc .pop[hidden]{display:none}
+ .ds-otpc .pop .qr{color:CanvasText;line-height:0;margin:2px auto 12px;max-width:180px}
+ .ds-otpc .pop .qr svg{width:100%;height:auto}
+ .ds-otpc .pop .lbl{font-size:11px;letter-spacing:.05em;text-transform:uppercase;
+   color:color-mix(in srgb, CanvasText 45%, transparent);margin:10px 0 2px;text-align:left}
+ .ds-otpc .pop code{display:block;font:12px ui-monospace,Menlo,monospace;word-break:break-all;text-align:left;
+   background:color-mix(in srgb, CanvasText 6%, transparent);padding:7px 9px;border-radius:7px}
+ .ds-otpc .pop .off{margin-top:14px;font:inherit;font-size:12.5px;cursor:pointer;color:#d6362c;
+   background:none;border:0;padding:4px}
+ .ds-otpc .hint{font-size:12px;color:color-mix(in srgb, CanvasText 55%, transparent);margin:0 0 6px}
+</style>
+<div class="ds-otpc" id="ds-otpc" data-on="__ON__">
+ <button class="tgl" id="ds-otp-tgl"><span class="dot"></span> External access (OTP)</button>
+ <div class="pop" id="ds-otp-pop" hidden></div>
+</div>
+<script>
+(function(){
+ var root=document.getElementById("ds-otpc"),
+     tgl=document.getElementById("ds-otp-tgl"),
+     pop=document.getElementById("ds-otp-pop");
+ function enabled(){return root.getAttribute("data-on")==="1";}
+ function paint(){root.classList.toggle("on",enabled());}
+ function post(action){
+  return fetch("/_index-otp",{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({action:action})}).then(function(r){return r.json();});
+ }
+ function showOn(info){
+  root.setAttribute("data-on","1");paint();
+  pop.innerHTML='<p class="hint">Scan in 1Password / Google Authenticator, or paste the string.</p>'+
+   '<div class="qr">'+info.qr_svg+'</div>'+
+   '<div class="lbl">otpauth</div><code>'+info.uri+'</code>'+
+   '<div class="lbl">secret</div><code>'+info.secret+'</code>'+
+   '<button class="off" id="ds-otp-off">Disable external access</button>';
+  pop.hidden=false;
+  document.getElementById("ds-otp-off").onclick=function(){
+   post("off").then(function(){root.setAttribute("data-on","");paint();pop.hidden=true;});
+  };
+ }
+ tgl.onclick=function(){
+  if(!pop.hidden){pop.hidden=true;return;}
+  post("on").then(showOn);
+ };
+ document.addEventListener("click",function(e){
+  if(!root.contains(e.target))pop.hidden=true;
+ });
+ paint();
+})();
+</script>
+"""
 
 
 @app.route("/", methods=["GET", "POST"])
@@ -849,6 +923,26 @@ def _share_response(page_id: str, page):
     resp = make_response(_share_info(page_id, page), 200)
     resp.headers["Cache-Control"] = "no-store"
     return resp
+
+
+@app.route("/_index-otp", methods=["POST"])
+def index_otp_endpoint():
+    """Enrol / disable the master TOTP from the tailnet dashboard. Management
+    surface — tailnet-only (404 over the tunnel), gated by the index password
+    when one is set."""
+    if _request_is_external() or not _management_allowed():
+        abort(404)
+    action = (request.get_json(silent=True) or {}).get("action", "")
+    if action == "off":
+        otp.disable()
+        return make_response({"enabled": False}, 200)
+    if action == "on":
+        import socket
+        secret = otp.enable()
+        uri = otp.provisioning_uri(secret, f"drop ({socket.gethostname()})")
+        return make_response({"enabled": True, "secret": secret, "uri": uri,
+                              "qr_svg": otp.qr_svg(uri)}, 200)
+    return make_response({"error": "bad_action"}, 400)
 
 
 @app.route("/_share/<page_id>", methods=["GET", "POST"])

@@ -18,6 +18,12 @@ def _script_body() -> str:
     return m.group(1)
 
 
+def _otp_control_body() -> str:
+    m = re.search(r"<script>(.*)</script>", server._OTP_CONTROL, re.DOTALL)
+    assert m, "OTP control must contain a <script> block"
+    return m.group(1)
+
+
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
 def test_share_asset_script_parses(tmp_path):
     js = tmp_path / "asset.js"
@@ -25,3 +31,12 @@ def test_share_asset_script_parses(tmp_path):
     r = subprocess.run(["node", "--check", str(js)],
                        capture_output=True, text=True, timeout=20)
     assert r.returncode == 0, f"share-asset JS has a syntax error:\n{r.stderr}"
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+def test_otp_control_script_parses(tmp_path):
+    js = tmp_path / "otp.js"
+    js.write_text(_otp_control_body(), encoding="utf-8")
+    r = subprocess.run(["node", "--check", str(js)],
+                       capture_output=True, text=True, timeout=20)
+    assert r.returncode == 0, f"OTP-control JS has a syntax error:\n{r.stderr}"

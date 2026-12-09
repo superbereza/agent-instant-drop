@@ -397,6 +397,45 @@ def test_otp_login_rate_limited(client, drop_home):
     assert client.post("/", data={"code": "000000"}, headers=_TUNNEL_HDR).status_code == 429
 
 
+# ---- Tailnet enroll endpoint /_index-otp ----
+
+
+def test_index_otp_endpoint_enables(client, drop_home):
+    r = client.post("/_index-otp", json={"action": "on"})
+    assert r.status_code == 200
+    body = r.get_json()
+    assert body["enabled"] is True
+    assert body["uri"].startswith("otpauth://totp/")
+    assert "<svg" in body["qr_svg"]
+    assert body["secret"]
+    assert otp.is_enabled()
+
+
+def test_index_otp_endpoint_disables(client, drop_home):
+    otp.enable()
+    r = client.post("/_index-otp", json={"action": "off"})
+    assert r.status_code == 200
+    assert r.get_json()["enabled"] is False
+    assert not otp.is_enabled()
+
+
+def test_index_otp_endpoint_404_external(client, drop_home):
+    assert client.post("/_index-otp", json={"action": "on"},
+                       headers=_TUNNEL_HDR).status_code == 404
+
+
+def test_index_otp_endpoint_gated_by_index_password(client, drop_home):
+    (Path(drop_home) / "index.hash").write_text(auth.hash_password("pw"))
+    # No auth cookie → management refused.
+    assert client.post("/_index-otp", json={"action": "on"}).status_code in (401, 404)
+    assert not otp.is_enabled()
+
+
+def test_dashboard_has_otp_control(client, drop_home):
+    (Path(drop_home) / "gallery.on").write_text("on\n")
+    assert "_index-otp" in client.get("/").get_data(as_text=True)
+
+
 # ---- Shared-page owner-bypass via master TOTP ----
 
 
