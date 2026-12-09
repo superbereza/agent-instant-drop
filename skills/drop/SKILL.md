@@ -168,6 +168,7 @@ your tailnet); `--clear` returns to free tailnet enumeration.
 - `--external` — static only: expose the page over the public tunnel and print the tunnel link; auto-passwords it unless `-p`/`--public` says otherwise. Without this flag a static page is tailnet-only.
 - `--public` — serve with no auth AND expose externally (public, no password). Apps and pages.
 - `--no-back-bar` — static only: don't inject the `← drop` nav bar into this page's HTML (default: injected).
+- `--allow-tmp` — publish even from a temporary directory (`/tmp`, `/var/tmp`, the OS temp dir, …). **Default: refused.** drop serves from the source path (it does not copy the content), so a page published from `/tmp` 404s on the next reboot / tmp-cleanup. Copy the file somewhere durable (e.g. under `~/`) and publish that instead; pass `--allow-tmp` only for a genuinely throwaway drop you don't need to survive a reboot.
 - `--run <cmd>` / `-r <cmd>` — command to spawn (makes the entry an app)
 - `--port <N>` — app port (required with `--run`)
 - `--auth basic[:user:pass]` — explicit basic auth for apps (default: auto-gen `drop:<12char>`)

@@ -8,6 +8,7 @@ import argparse
 import json
 import os
 import sys
+import tempfile
 from pathlib import Path
 
 from . import config, runtime, storage, utils
@@ -19,6 +20,28 @@ from .manifest import MANIFEST_FILE, load_manifest
 
 def _drop_base() -> Path:
     return Path(os.environ.get("DROP_HOME") or Path.home() / ".drop")
+
+
+# Temporary-directory roots. A page published from here serves from the source
+# path (drop does not copy the content), so it 404s on the next reboot / tmp
+# cleanup — exactly how agent scratch under /tmp/claude-* vanishes.
+_EPHEMERAL_ROOTS = ("/tmp", "/var/tmp", "/dev/shm", "/private/tmp",
+                    "/private/var/folders", "/var/folders")
+
+
+def _is_ephemeral(path: Path) -> bool:
+    """True if `path` is under a temporary directory wiped on reboot/cleanup."""
+    try:
+        p = str(Path(path).resolve())
+    except OSError:
+        p = str(path)
+    roots = set(_EPHEMERAL_ROOTS)
+    # The live OS temp dir (honours $TMPDIR) — covers non-standard locations.
+    try:
+        roots.add(str(Path(tempfile.gettempdir()).resolve()))
+    except OSError:
+        pass
+    return any(p == r or p.startswith(r + os.sep) for r in roots)
 
 
 def _server_port() -> str | None:
@@ -212,6 +235,19 @@ def cmd_add(args) -> int:
     source = Path(args.path).resolve()
     if not source.exists():
         return _err(f"{args.path} not found")
+
+    # Ephemeral-source guard: publishing from /tmp (where agents stage scratch
+    # files) makes a link that 404s on the next reboot/tmp-cleanup, because drop
+    # serves from the source path — it does not copy. Refuse so an agent stops
+    # and asks the owner rather than shipping a disappearing link; --allow-tmp
+    # is the owner's knowing override for a genuinely throwaway drop.
+    if _is_ephemeral(source) and not getattr(args, "allow_tmp", False):
+        return _err(
+            f"{source} is under a temporary directory — it is wiped on the next "
+            f"reboot/cleanup, so the drop link would 404.",
+            hint="Copy it somewhere durable (e.g. under ~/) and publish that. "
+                 "If you really mean this throwaway file, pass --allow-tmp.",
+        )
 
     is_app = bool(args.run)
     if is_app and not args.port:
@@ -1026,6 +1062,10 @@ def main() -> None:
     p_add.add_argument("--no-back-bar", action="store_true",
                        help="Static only: do NOT inject the '← drop' nav bar into "
                             "this page's HTML (default: injected).")
+    p_add.add_argument("--allow-tmp", action="store_true",
+                       help="Publish even from a temporary dir (/tmp, …). Default: "
+                            "refused — a /tmp source is wiped on reboot and the link "
+                            "would 404. Copy it somewhere durable first instead.")
     p_add.set_defaults(func=cmd_add)
 
     p_update = sub.add_parser("update",
