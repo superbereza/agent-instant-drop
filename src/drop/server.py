@@ -314,9 +314,22 @@ def _download_ctl(pid: str) -> str:
 
 
 def _acts(pid: str, is_static: bool) -> str:
-    """Download (static only), then Share — left to right."""
+    """Page-bar controls: Download (static only), then Share — left to right."""
     dl = _download_ctl(pid) if is_static else ""
     return f'<span class="ds-acts">{dl}{_share_trigger(pid)}</span>'
+
+
+def _card_ctls(pid: str) -> str:
+    """Dashboard card/row controls: a trash (delete, confirmed in the JS) on the
+    card, plus a three-dots overflow that opens the Share menu in 'card' mode
+    (that menu carries Download; delete lives on the card trash, not the menu)."""
+    e = html.escape(pid)
+    trash = (f'<button class="ds-trash" type="button" data-trash="{e}" '
+             f'title="Delete" aria-label="Delete">{_TRASH_SVG}</button>')
+    dots = (f'<button class="ds-dots ds-share-trigger" type="button" '
+            f'data-share-trigger="{e}" data-menu="card" aria-haspopup="menu" '
+            f'aria-expanded="false" title="More" aria-label="More">{_DOTS_SVG}</button>')
+    return f'<span class="ds-acts">{trash}{dots}</span>'
 
 
 def _sorted_pages(pages: dict, sort: str) -> dict:
@@ -349,7 +362,7 @@ def _list_items(pages) -> str:
             '<li style="display:flex;align-items:center;justify-content:space-between;gap:1em">'
             f'<span><a href="{html.escape(url)}">{html.escape(label)}</a>'
             f"{' — ' + html.escape(desc) if desc else ''}</span>"
-            f'{_acts(pid, page.type == "static")}'
+            f'{_card_ctls(pid)}'
             "</li>"
         )
     return "<ul>" + "".join(items) + "</ul>"
@@ -378,7 +391,7 @@ def _render_gallery(pages, view: str, sort: str = "desc") -> str:
             label = page.name or pid
             url = _page_url(pid, page)
             desc = f'<div class="desc">{html.escape(page.description)}</div>' if page.description else ""
-            trigger = _acts(pid, page.type == "static")
+            trigger = _card_ctls(pid)
             cards.append(
                 '<div class="card">'
                 '<div class="head" style="display:flex;align-items:flex-start;'
@@ -416,11 +429,13 @@ _SHARE_ASSET = r'''<!--drop-share-asset-->
    text-decoration:none;font-weight:500}
  .ds-pill a.ds-home:hover{color:var(--ds-ink,CanvasText)}
  .ds-acts{display:inline-flex;align-items:center;gap:2px}
- .ds-share-trigger,.ds-download{display:inline-flex;align-items:center;justify-content:center;
+ .ds-share-trigger,.ds-download,.ds-trash,.ds-dots{display:inline-flex;align-items:center;justify-content:center;
    width:30px;height:30px;padding:0;border-radius:8px;cursor:pointer;background:transparent;
    border:0;text-decoration:none;color:color-mix(in srgb, var(--ds-ink,CanvasText) 60%, transparent)}
- .ds-share-trigger svg,.ds-download svg{width:17px;height:17px}
- .ds-share-trigger:hover,.ds-download:hover{color:var(--ds-ink,CanvasText);background:color-mix(in srgb, var(--ds-ink,CanvasText) 8%, transparent)}
+ .ds-share-trigger svg,.ds-download svg,.ds-trash svg,.ds-dots svg{width:17px;height:17px}
+ .ds-share-trigger:hover,.ds-download:hover,.ds-trash:hover,.ds-dots:hover{color:var(--ds-ink,CanvasText);background:color-mix(in srgb, var(--ds-ink,CanvasText) 8%, transparent)}
+ .ds-trash.ds-armed{color:#d6362c;background:color-mix(in srgb,#d6362c 12%,transparent)}
+ @media (prefers-color-scheme:dark){.ds-trash.ds-armed{color:#ff5248;background:color-mix(in srgb,#ff5248 15%,transparent)}}
  .ds-pop{position:fixed;z-index:2147483647;width:248px;
    font:13.5px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;
    color:var(--ds-ink,CanvasText);background:color-mix(in srgb, var(--ds-bg,Canvas) 90%, transparent);
@@ -476,14 +491,20 @@ _SHARE_ASSET = r'''<!--drop-share-asset-->
   var CHIP={A:["__LOCK_SVG__","Tailnet only",""],B:["__KEY_SVG__","Password-protected",""],C:["__GLOBE_SVG__","Public on the internet","ds-warn"]};
   function linkRow(label,val){return '<button class="ds-row" data-copy="'+esc(val)+'"><span class="ds-t"><span class="ds-lbl">'+esc(label)+'</span><span class="ds-sub ds-mono">'+esc(val)+'</span></span><span class="ds-copy">⧉</span></button>';}
   function actRow(action,label,cls,sub){return '<button class="ds-row'+(cls?" "+cls:"")+'" data-action="'+action+'"><span class="ds-t"><span class="ds-lbl">'+esc(label)+'</span>'+(sub?'<span class="ds-sub">'+esc(sub)+'</span>':'')+'</span></button>';}
+  function dlRow(){return '<a class="ds-row" href="/_download/'+encodeURIComponent(curId)+'" download><span class="ds-t"><span class="ds-lbl">Download</span></span></a>';}
   function render(info){
+    // 'card' mode (the dashboard three-dots): add a Download row, and drop the
+    // Delete row — on the dashboard delete is the card's own trash button.
+    var card=curMode==="card";
+    function del(){return card?"":'<div class="ds-sep"></div>'+actRow("delete","Delete link","ds-danger");}
     var c=CHIP[info.state]||CHIP.A;
     var h='<div class="ds-head"><div class="ds-name">'+esc(info.name)+'</div><div class="ds-state '+c[2]+'">'+c[0]+' <span>'+esc(c[1])+'</span></div></div>';
+    if(card&&info.downloadable){h+='<div class="ds-sep"></div>'+dlRow();}
     if(info.state==="A"){
       h+='<div class="ds-sep"></div>'+linkRow("Tailnet link",info.tailnet_url)+'<div class="ds-sep"></div>'
        +actRow("publish_password","Publish with password","ds-primary")
        +actRow("publish_public","Publish publicly","","Anyone with the link can open it")
-       +'<div class="ds-sep"></div>'+actRow("delete","Delete link","ds-danger");
+       +del();
     }else if(info.state==="B"){
       h+='<div class="ds-sep"></div>'+linkRow("External link",info.external_url);
       if(info.password_known&&info.password){h+=linkRow("Password",info.password);}
@@ -492,22 +513,23 @@ _SHARE_ASSET = r'''<!--drop-share-asset-->
        +actRow("make_public","Make public","","Removes the password")
        +actRow("unshare","Stop external sharing")
        +'<div class="ds-sep"></div>'+linkRow("Tailnet link",info.tailnet_url)
-       +'<div class="ds-sep"></div>'+actRow("delete","Delete link","ds-danger");
+       +del();
     }else{
       h+='<div class="ds-sep"></div>'+linkRow("External link",info.external_url)
        +actRow("enable_password","Add password","ds-primary")
        +actRow("unshare","Stop external sharing")
        +'<div class="ds-sep"></div>'+linkRow("Tailnet link",info.tailnet_url)
-       +'<div class="ds-sep"></div>'+actRow("delete","Delete link","ds-danger");
+       +del();
     }
     return h;
   }
-  var pop=null,curId=null,curTrigger=null,confirmDel=false;
-  function close(){if(pop){pop.remove();pop=null;curId=null;curTrigger=null;confirmDel=false;}if(curTrigger)curTrigger.setAttribute("aria-expanded","false");}
+  var pop=null,curId=null,curTrigger=null,curMode=null,confirmDel=false;
+  function disarmTrash(){var a=document.querySelectorAll('[data-trash].ds-armed');for(var i=0;i<a.length;i++){a[i].classList.remove("ds-armed");a[i].title="Delete";}}
+  function close(){if(pop){pop.remove();pop=null;curId=null;curTrigger=null;curMode=null;confirmDel=false;}if(curTrigger)curTrigger.setAttribute("aria-expanded","false");}
   function place(trigger){var r=trigger.getBoundingClientRect();pop.style.top=(r.bottom+6)+"px";var right=window.innerWidth-r.right;pop.style.right=Math.max(8,right)+"px";}
   function openFor(trigger){
     var id=trigger.getAttribute("data-share-trigger");
-    close();curTrigger=trigger;curId=id;confirmDel=false;
+    close();curTrigger=trigger;curId=id;curMode=trigger.getAttribute("data-menu");confirmDel=false;
     pop=document.createElement("div");pop.className="ds-pop";pop.setAttribute("role","menu");
     pop.innerHTML='<div class="ds-head"><div class="ds-sub">…</div></div>';
     document.body.appendChild(pop);place(trigger);trigger.setAttribute("aria-expanded","true");
@@ -519,7 +541,20 @@ _SHARE_ASSET = r'''<!--drop-share-asset-->
      .then(function(info){if(!info)return;if(info.deleted){var onBar=curTrigger&&curTrigger.closest(".ds-float");close();if(onBar){var home=document.querySelector(".ds-home");location.href=home?home.getAttribute("href"):"/";}else{location.reload();}return;}confirmDel=false;if(pop){pop.innerHTML=render(info);if(curTrigger)place(curTrigger);}})
      .catch(function(){toast("Action failed");});
   }
+  function trashDelete(pid,btn){
+    fetch("/_share/"+encodeURIComponent(pid),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"delete"})})
+     .then(function(r){return r.json();}).then(function(info){
+       if(info&&info.deleted){var host=btn.closest(".card")||btn.closest("li");if(host){host.remove();}else{location.reload();}toast("Deleted");}
+       else{toast("Delete failed");}
+     }).catch(function(){toast("Delete failed");});
+  }
   document.addEventListener("click",function(e){
+    // Card trash: first click arms (turns red), second click deletes with confirm.
+    var trash=e.target.closest("[data-trash]");
+    if(trash){e.preventDefault();
+      if(!trash.classList.contains("ds-armed")){disarmTrash();trash.classList.add("ds-armed");trash.title="Click again to delete";return;}
+      var pid=trash.getAttribute("data-trash");trash.classList.remove("ds-armed");trash.title="Delete";trashDelete(pid,trash);return;}
+    disarmTrash();
     var trig=e.target.closest("[data-share-trigger]");
     if(trig){e.preventDefault();if(pop&&curTrigger===trig){close();}else{openFor(trig);}return;}
     if(pop&&!e.target.closest(".ds-pop")){close();return;}
@@ -705,6 +740,10 @@ def _share_info(page_id: str, page) -> dict:
         "name": page.name or page_id,
         "tailnet_url": request.host_url.rstrip("/") + suffix,
         "password_known": bool(page.password),
+        # The Share endpoint is static-only, so anything reaching here is
+        # downloadable (file → attachment, folder → zip). The card-mode menu
+        # shows a Download row when this is true.
+        "downloadable": True,
     }
     if state in ("B", "C"):
         base = _external_base()

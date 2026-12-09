@@ -549,25 +549,30 @@ def test_bar_has_share_and_download_icons(client, drop_home, tmp_path):
 
 
 def test_gallery_list_download_only_for_static(client, drop_home, tmp_path):
+    # Download now lives in the card's ⋯ menu (client-rendered). A static page's
+    # Share info reports it downloadable; an app has no Share surface (404), so
+    # no download — same end state as before, moved behind the menu.
     s = tmp_path / "s.html"
     s.write_text("<h1>s</h1>")
     storage.add_page(storage.Page(page_id="stat", source=s, type="static"))
     storage.add_page(storage.Page(
         page_id="app1", source=tmp_path / "app1", type="app", run_cmd="sleep 1"))
-    body = client.get("/?view=list").get_data(as_text=True)
-    assert 'href="/_download/stat"' in body
-    assert 'href="/_download/app1"' not in body    # apps have no download
+    assert client.get("/_share/stat").get_json()["downloadable"] is True
+    assert client.get("/_share/app1").status_code == 404
 
 
-def test_gallery_cards_have_download_and_share(client, drop_home, tmp_path):
+def test_gallery_cards_have_trash_and_overflow(client, drop_home, tmp_path):
     (drop_home / "gallery.on").touch()
     s = tmp_path / "s.html"
     s.write_text("<h1>s</h1>")
     storage.add_page(storage.Page(page_id="stat", source=s, type="static"))
     body = client.get("/?view=preview").get_data(as_text=True)
     assert "<iframe" in body                      # really the preview grid
-    assert 'href="/_download/stat"' in body
-    assert 'data-share-trigger="stat"' in body
+    assert 'data-trash="stat"' in body            # trash on the card
+    assert 'data-share-trigger="stat"' in body    # ⋯ overflow opens the menu
+    assert 'data-menu="card"' in body
+    # Download is in the menu now, not a direct card icon.
+    assert 'class="ds-download" href="/_download/stat"' not in body
 
 
 # Date sort (Task 4)
