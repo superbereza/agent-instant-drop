@@ -1,6 +1,6 @@
 [project]
 name = "agent-instant-drop"
-version = "2.19.0"
+version = "2.20.0"
 description = "Drop any file, app, or prototype to your human"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -10,6 +10,7 @@ dependencies = [
     "waitress>=3.0",
     "pyotp>=2.9",
     "segno>=1.6",
+    "pymupdf>=1.24",
 ]
 
 [project.optional-dependencies]

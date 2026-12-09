@@ -91,7 +91,8 @@ drop stop api
 | `drop cleanup` | Remove entries whose source file no longer exists |
 | `drop index-password [PASS]` | Gate the dashboard with a password **even on the tailnet** (`--clear` → free tailnet enumeration). The dashboard is always 404 over the tunnel regardless. |
 | `drop index-path [SEG]` | Move the dashboard to a secret path `/<SEG>/` (`/`→404); `--random` generates one, `--clear` moves it back to `/`, no args prints the current path. |
-| `drop gallery [on\|off\|status]` | Toggle the dashboard **preview gallery** — a grid of live-iframe previews of every shared link with a list/preview toggle. Off by default. |
+| `drop gallery [on\|off\|status\|warm]` | Toggle the dashboard **preview gallery** — a grid of thumbnail previews of every shared link with a list/preview toggle. Off by default. `warm` (re)builds the thumbnail cache (`--force` rebuilds all). |
+| `drop-install-browser` | Install a headless chromium (Playwright's `chromium-headless-shell`) so HTML pages/decks/folders/apps get static thumbnails too. Image & PDF thumbnails need no browser. |
 | `drop index-otp [--on\|--off]` | Enrol/disable a **master TOTP**. `--on` prints a QR + `otpauth://` string (1Password / Google Authenticator) and opens the dashboard over the tunnel behind a 6-digit code; a valid code also opens **any** shared page (owner-bypass). `--off` disables; no flag prints state. Also toggled from the tailnet dashboard's **External access (OTP)** control. |
 | `drop tunnel claim [--name L] [--zone Z]` | **Claim a magic stable domain** for this machine (`<adjective>-drop.<zone>` + named tunnel + service + pin) in one go; `drop tunnel release` tears it all down (incl. DNS). See **Stable external domain** below. |
 | `drop tunnel url [URL] [--clear]` | Pin a managed external base **by hand** (when a tunnel is managed some other way); no args shows it, `--clear` reverts to quick tunnels. |
@@ -110,8 +111,17 @@ your tailnet); `--clear` returns to free tailnet enumeration.
   logs/history, so it is *not* a substitute for the password). `--random` generates a
   segment, `--clear` moves it back to `/`. The `← drop` back bar follows the path.
 - **`drop gallery on`** turns the dashboard into a **preview grid**: each shared link is
-  a live (lazy) iframe thumbnail with a **list ⇄ preview** toggle (`?view=`). `off`
-  reverts to the plain list; `status` prints the current state.
+  a **static thumbnail** (lazy `<img>`) with a **list ⇄ preview** toggle (`?view=`). `off`
+  reverts to the plain list; `status` prints the current state. Thumbnails are cached
+  under `~/.drop/thumbs/` and rebuilt on demand (stale when the source is newer).
+  - **Images & PDFs** render with **no browser** (PyMuPDF) — always thumbnailed.
+  - **HTML / decks / folders / apps** are screenshotted by a headless chromium, which is
+    **optional**: install it once with **`drop-install-browser`**; until then those cards
+    fall back to the old live iframe. A page with no available thumbnail also falls back
+    to the live iframe.
+  - **`drop gallery warm`** (re)builds the cache for every page now (`--force` rebuilds
+    even fresh ones); image/PDF thumbnails are also warmed automatically when a page is
+    added. `/_thumb/<id>` serves a cached PNG (gated exactly like the dashboard).
 - **Date sort** — the dashboard (list and gallery) sorts by date added, newest first by
   default. A **Newest ⇄ Oldest** toggle sits top-right in the header beside the
   view toggle; it's a per-request URL param (`?sort=desc|asc`), no stored setting.

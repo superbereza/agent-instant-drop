@@ -381,3 +381,23 @@ def test_index_otp_off(drop_home):
     _drop("index-otp", "--on", drop_home=drop_home)
     _drop("index-otp", "--off", drop_home=drop_home)
     assert "off" in _drop("index-otp", drop_home=drop_home).stdout.lower()
+
+
+# gallery warm — prebuild thumbnails
+
+
+def _make_png(path):
+    import pymupdf
+    pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 320, 240))
+    pix.clear_with(180)
+    pix.save(str(path))
+    return path
+
+
+@pytest.mark.e2e
+def test_gallery_warm_builds_image_thumb(drop_home, tmp_path):
+    img = _make_png(tmp_path / "pic.png")
+    _drop("add", str(img), "--public", drop_home=drop_home)
+    out = _drop("gallery", "warm", drop_home=drop_home).stdout
+    assert "built" in out.lower()
+    assert any((drop_home / "thumbs").glob("*.png"))

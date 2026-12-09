@@ -530,6 +530,88 @@ def test_page_still_opens_with_its_own_password(client, drop_home, tmp_path):
     assert "drop_auth_pgpw" in r.headers.get("Set-Cookie", "")
 
 
+# ---- Gallery thumbnails (/_thumb + img-vs-iframe) ----
+
+_PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+
+
+def _write_png(path):
+    import pymupdf
+    pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 400, 300))
+    pix.clear_with(210)
+    pix.save(str(path))
+
+
+def test_thumb_served_for_image_page(client, drop_home, tmp_path):
+    img = tmp_path / "p.png"
+    _write_png(img)
+    storage.add_page(storage.Page(page_id="imgp", source=img, type="static", is_public=True))
+    r = client.get("/_thumb/imgp")
+    assert r.status_code == 200 and r.data[:8] == _PNG_MAGIC
+
+
+def test_thumb_404_over_tunnel(client, drop_home, tmp_path):
+    img = tmp_path / "p.png"
+    _write_png(img)
+    storage.add_page(storage.Page(page_id="imgt", source=img, type="static", is_public=True))
+    assert client.get("/_thumb/imgt", headers=_TUNNEL_HDR).status_code == 404
+
+
+def test_thumb_over_tunnel_ok_for_otp_owner(client, drop_home, tmp_path):
+    img = tmp_path / "p.png"
+    _write_png(img)
+    storage.add_page(storage.Page(page_id="imgo", source=img, type="static", is_public=True))
+    s = otp.enable()
+    client.set_cookie("drop_otp", otp.cookie_token(s))
+    assert client.get("/_thumb/imgo", headers=_TUNNEL_HDR).status_code == 200
+
+
+def test_thumb_404_for_missing_page(client, drop_home):
+    assert client.get("/_thumb/nope").status_code == 404
+
+
+def test_gallery_uses_img_for_image_page(client, drop_home, tmp_path):
+    img = tmp_path / "p.png"
+    _write_png(img)
+    storage.add_page(storage.Page(page_id="galimg", source=img, type="static", is_public=True))
+    (Path(drop_home) / "gallery.on").write_text("on\n")
+    body = client.get("/?view=preview").get_data(as_text=True)
+    assert "/_thumb/galimg" in body and "<img" in body
+
+
+def test_gallery_falls_back_to_iframe_when_no_thumb(client, drop_home, tmp_path, monkeypatch):
+    from drop import thumbs
+    monkeypatch.setattr(thumbs, "find_browser", lambda: None)
+    _mk_static(drop_home, tmp_path, "galhtml", is_public=True)  # HTML page
+    (Path(drop_home) / "gallery.on").write_text("on\n")
+    body = client.get("/?view=preview").get_data(as_text=True)
+    assert "<iframe" in body and "/_thumb/galhtml" not in body
+
+
+def test_gallery_img_falls_back_to_iframe_on_render_failure(client, drop_home, tmp_path):
+    # A thumbable card's <img> must carry a fallback to the live iframe so a
+    # later render failure (404 on /_thumb) shows the iframe, not a broken image.
+    img = tmp_path / "p.png"
+    _write_png(img)
+    storage.add_page(storage.Page(page_id="galfb", source=img, type="static", is_public=True))
+    (Path(drop_home) / "gallery.on").write_text("on\n")
+    body = client.get("/?view=preview").get_data(as_text=True)
+    assert "/_thumb/galfb" in body
+    assert "onerror=" in body
+    assert "data-fallback=" in body and "iframe" in body.lower()
+
+
+def test_thumb_served_when_requested_by_name(client, drop_home, tmp_path):
+    # /_thumb must key the cached file off the resolved page id, not the raw URL
+    # token — a request by page name still finds the thumb it rendered.
+    img = tmp_path / "p.png"
+    _write_png(img)
+    storage.add_page(storage.Page(page_id="thumbid", source=img, type="static",
+                                  name="prettyname", is_public=True))
+    r = client.get("/_thumb/prettyname")
+    assert r.status_code == 200 and r.data[:8] == _PNG_MAGIC
+
+
 # ---- Gallery (drop gallery on) ----
 
 def _enable_gallery(drop_home):
@@ -541,7 +623,7 @@ def test_gallery_preview_grid(client, drop_home, tmp_path):
     _enable_gallery(drop_home)
     client.set_cookie("drop_index_auth", _enable_index(drop_home))
     body = client.get("/").data.decode()
-    assert "<iframe" in body          # preview is the default view
+    assert 'class="grid"' in body     # preview is the default view (grid, not <ul>)
     assert "/p/galp1/" in body
     assert "Preview" in body and "List" in body   # the toggle
 
@@ -560,7 +642,7 @@ def test_gallery_enumerates_on_tailnet_without_password(client, drop_home, tmp_p
     _mk_static(drop_home, tmp_path, "galtn", is_public=True)
     _enable_gallery(drop_home)
     body = client.get("/").data.decode()
-    assert "<iframe" in body
+    assert 'class="thumb"' in body    # preview media present (img or iframe)
     assert "/p/galtn/" in body
 
 
@@ -759,7 +841,7 @@ def test_gallery_cards_have_trash_and_overflow(client, drop_home, tmp_path):
     s.write_text("<h1>s</h1>")
     storage.add_page(storage.Page(page_id="stat", source=s, type="static"))
     body = client.get("/?view=preview").get_data(as_text=True)
-    assert "<iframe" in body                      # really the preview grid
+    assert 'class="thumb"' in body                # really the preview grid (img or iframe media)
     assert 'data-trash="stat"' in body            # trash on the card
     assert 'data-overflow="stat"' in body         # ⋯ opens the instant menu
     # Download is in the ⋯ menu now, not a direct card icon.

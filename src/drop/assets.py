@@ -47,6 +47,8 @@ _GALLERY_TEMPLATE = """\
  .thumb{{position:relative;height:220px;background:color-mix(in srgb, CanvasText 5%, transparent)}}
  .thumb iframe{{position:absolute;top:0;left:0;width:200%;height:440px;border:0;
    transform:scale(.5);transform-origin:0 0;background:Canvas}}
+ .thumb .thumb-img{{position:absolute;inset:0;width:100%;height:100%;border:0;
+   object-fit:cover;object-position:top}}
  .thumb a.open{{position:absolute;inset:0;z-index:2}}
 </style>
 </head><body>

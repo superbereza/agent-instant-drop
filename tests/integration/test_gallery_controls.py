@@ -24,7 +24,7 @@ def test_preview_card_has_trash_and_overflow(client, drop_home, tmp_path):
     (drop_home / "gallery.on").touch()
     _static(tmp_path, "stat")
     body = client.get("/?view=preview").get_data(as_text=True)
-    assert "<iframe" in body                         # really the preview grid
+    assert 'class="thumb"' in body                   # really the preview grid (img or iframe media)
     assert 'data-trash="stat"' in body               # trash on the card
     assert 'data-overflow="stat"' in body            # three-dots overflow
     assert "ds-dots" in body

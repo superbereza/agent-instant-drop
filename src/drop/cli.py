@@ -365,6 +365,16 @@ def cmd_add(args) -> int:
     except ValueError as e:
         return _err(str(e))
 
+    # Best-effort warm: an image/PDF thumb is fast and browserless, so build it
+    # now for an instant first gallery open. Never blocks or fails the add; HTML
+    # pages are left to lazy render / `drop gallery warm`.
+    try:
+        from . import thumbs
+        if thumbs._is_doc_file(page):
+            thumbs.render(page, "")
+    except Exception:
+        pass
+
     if is_app:
         host = utils.detect_ip()
         url = f"http://{host}:{args.port}/"
@@ -592,6 +602,23 @@ def cmd_gallery(args) -> int:
     elif state == "off":
         flag.unlink(missing_ok=True)
         print("Gallery disabled. / is the plain list again.")
+    elif state == "warm":
+        from . import thumbs
+        base = f"http://127.0.0.1:{_server_port() or config.DEFAULT_SERVER_PORT}"
+        built = skipped = unsupported = 0
+        for _pid, page in storage.list_pages().items():
+            if not thumbs.can_thumb(page):
+                unsupported += 1
+            elif not getattr(args, "force", False) and thumbs.is_fresh(page):
+                skipped += 1
+            elif thumbs.render(page, base) is not None:
+                built += 1
+            else:
+                unsupported += 1
+        print(f"Gallery thumbnails: built {built}, skipped {skipped}, "
+              f"unsupported {unsupported}.")
+        if unsupported and thumbs.find_browser() is None:
+            print("  (HTML pages need a headless browser — run drop-install-browser.)")
     elif state == "status":
         print(f"Gallery: {'on' if flag.exists() else 'off'}")
     else:
@@ -1175,9 +1202,13 @@ def main() -> None:
 
     p_gallery = sub.add_parser("gallery",
                                help="Toggle the / preview gallery (on|off|status)")
-    p_gallery.add_argument("state", nargs="?", choices=["on", "off", "status"],
+    p_gallery.add_argument("state", nargs="?",
+                           choices=["on", "off", "status", "warm"],
                            default="status",
-                           help="on = preview grid + back bar; off = plain list; status (default)")
+                           help="on = preview grid + back bar; off = plain list; "
+                                "warm = (re)build preview thumbnails; status (default)")
+    p_gallery.add_argument("--force", action="store_true",
+                           help="warm: rebuild every thumbnail, even fresh ones.")
     p_gallery.set_defaults(func=cmd_gallery)
 
     p_list = sub.add_parser("list", help="List published pages")
