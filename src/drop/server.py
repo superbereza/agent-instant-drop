@@ -495,14 +495,18 @@ _SHARE_ASSET = r'''<!--drop-share-asset-->
   function toast(m){if(!toastEl){toastEl=document.createElement("div");toastEl.className="ds-toast";document.body.appendChild(toastEl);}toastEl.textContent=m;toastEl.classList.add("ds-show");clearTimeout(tT);tT=setTimeout(function(){toastEl.classList.remove("ds-show");},1500);}
   function copy(v){try{navigator.clipboard&&navigator.clipboard.writeText(v);}catch(e){} toast("Copied");}
   var CHIP={A:["__LOCK_SVG__","Tailnet only",""],B:["__KEY_SVG__","Password-protected",""],C:["__GLOBE_SVG__","Public on the internet","ds-warn"]};
+  // Icons as double-quoted JS strings — the SVG markup uses single-quoted attrs,
+  // so it must NOT be inlined into a single-quoted string literal (it would end
+  // the string early). Concatenate these vars instead.
+  var DL_ICON="__DL_ICON__",SHARE_ICON="__SHARE_ICON__";
   function linkRow(label,val){return '<button class="ds-row" data-copy="'+esc(val)+'"><span class="ds-t"><span class="ds-lbl">'+esc(label)+'</span><span class="ds-sub ds-mono">'+esc(val)+'</span></span><span class="ds-copy">⧉</span></button>';}
   function actRow(action,label,cls,sub){return '<button class="ds-row'+(cls?" "+cls:"")+'" data-action="'+action+'"><span class="ds-t"><span class="ds-lbl">'+esc(label)+'</span>'+(sub?'<span class="ds-sub">'+esc(sub)+'</span>':'')+'</span></button>';}
   function miniMenu(dl){
     // The instant three-dots menu (no fetch): Download (when available) + Share…,
     // each with a left-aligned drawn icon.
     var h='';
-    if(dl){h+='<a class="ds-row" href="/_download/'+encodeURIComponent(curId)+'" download><span class="ds-ic">__DL_ICON__</span><span class="ds-t"><span class="ds-lbl">Download</span></span></a>';}
-    h+='<button class="ds-row" data-act="open-share"><span class="ds-ic">__SHARE_ICON__</span><span class="ds-t"><span class="ds-lbl">Share…</span></span></button>';
+    if(dl){h+='<a class="ds-row" href="/_download/'+encodeURIComponent(curId)+'" download><span class="ds-ic">'+DL_ICON+'</span><span class="ds-t"><span class="ds-lbl">Download</span></span></a>';}
+    h+='<button class="ds-row" data-act="open-share"><span class="ds-ic">'+SHARE_ICON+'</span><span class="ds-t"><span class="ds-lbl">Share…</span></span></button>';
     return h;
   }
   function render(info){
