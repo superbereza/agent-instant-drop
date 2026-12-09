@@ -113,8 +113,13 @@ OnUnitActiveSec=5min
 WantedBy=timers.target
 EOF
     systemctl --user daemon-reload
+    # Enable the server + the tunnel-heal timer so the whole stack comes back on
+    # its own after a reboot. linger lets these user units run with no login.
+    # (enable is idempotent; --now also starts drop.service right away.)
+    loginctl enable-linger "$USER" >/dev/null 2>&1 || true
+    systemctl --user enable --now drop.service >/dev/null 2>&1 || true
     systemctl --user enable --now drop-tunnel-heal.timer >/dev/null 2>&1 || true
-    echo "  ✓ systemd unit drop.service (ExecStart → %h/.drop/venv — stable across plugin updates)"
+    echo "  ✓ systemd unit drop.service (enabled — survives reboot; ExecStart → %h/.drop/venv, stable across plugin updates)"
     echo "  ✓ systemd timer drop-tunnel-heal.timer (self-heals the cloudflare tunnel every 5 min)"
 fi
 
