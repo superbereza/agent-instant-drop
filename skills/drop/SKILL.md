@@ -92,6 +92,7 @@ drop stop api
 | `drop index-password [PASS]` | Gate the dashboard with a password **even on the tailnet** (`--clear` → free tailnet enumeration). The dashboard is always 404 over the tunnel regardless. |
 | `drop index-path [SEG]` | Move the dashboard to a secret path `/<SEG>/` (`/`→404); `--random` generates one, `--clear` moves it back to `/`, no args prints the current path. |
 | `drop gallery [on\|off\|status]` | Toggle the dashboard **preview gallery** — a grid of live-iframe previews of every shared link with a list/preview toggle. Off by default. |
+| `drop index-otp [--on\|--off]` | Enrol/disable a **master TOTP**. `--on` prints a QR + `otpauth://` string (1Password / Google Authenticator) and opens the dashboard over the tunnel behind a 6-digit code; a valid code also opens **any** shared page (owner-bypass). `--off` disables; no flag prints state. Also toggled from the tailnet dashboard's **External access (OTP)** control. |
 | `drop tunnel claim [--name L] [--zone Z]` | **Claim a magic stable domain** for this machine (`<adjective>-drop.<zone>` + named tunnel + service + pin) in one go; `drop tunnel release` tears it all down (incl. DNS). See **Stable external domain** below. |
 | `drop tunnel url [URL] [--clear]` | Pin a managed external base **by hand** (when a tunnel is managed some other way); no args shows it, `--clear` reverts to quick tunnels. |
 
@@ -114,6 +115,17 @@ your tailnet); `--clear` returns to free tailnet enumeration.
 - **Date sort** — the dashboard (list and gallery) sorts by date added, newest first by
   default. A **Newest ⇄ Oldest** toggle sits top-right in the header beside the
   view toggle; it's a per-request URL param (`?sort=desc|asc`), no stored setting.
+- **`drop index-otp --on`** enrols a **master TOTP** (one per instance, secret in
+  `~/.drop/index_otp`, 0600) and **exposes the dashboard over the tunnel** behind a
+  6-digit authenticator code — the one case `/` is reachable externally. The same code
+  is an **owner-bypass**: entering it opens **any** `--external`/`--public` page without
+  that page's password (the page login form grows an "or a code" field only while the
+  secret is enrolled). A correct code sets a **7-day** cookie. Enrol from the terminal
+  (QR + `otpauth://` for 1Password / Google Authenticator) or from the tailnet
+  dashboard's **External access (OTP)** control. `--off` reverts to the dashboard being
+  tailnet-only (404 over the tunnel). **Management (/_share) and Download stay
+  tailnet-only** even with OTP on — the external dashboard is read/preview; tailnet-only
+  pages stay 404 externally regardless.
 - **Markdown rendering** — a published `.md` / `.markdown` page is served as a **rendered,
   themed HTML page** (light/dark, like everything else) — no need to rewrite it as HTML.
   Headings, fenced code, tables, blockquotes, images all render; the `← drop` bar is injected

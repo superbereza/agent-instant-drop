@@ -537,6 +537,43 @@ def cmd_index_path(args) -> int:
     return 0
 
 
+def cmd_index_otp(args) -> int:
+    """Enrol / show / disable the master TOTP that gates the dashboard over the
+    public tunnel and unlocks any shared page (owner-bypass).
+
+    `--on` enrols (idempotent) and prints the secret, the otpauth:// string and
+    a scannable QR for 1Password / Google Authenticator. `--off` removes it. No
+    flag prints the current state (and the otpauth:// string when on).
+    """
+    import socket
+    from . import otp
+
+    label = f"drop ({socket.gethostname()})"
+    if getattr(args, "off", False):
+        otp.disable()
+        print("External OTP disabled — the dashboard is tailnet-only again "
+              "(404 over the tunnel) and shared pages need their own password.")
+        return 0
+    if getattr(args, "on", False):
+        secret = otp.enable()
+        uri = otp.provisioning_uri(secret, label)
+        print("External OTP enabled. Scan this in your authenticator "
+              "(1Password / Google Authenticator):\n")
+        print(otp.qr_ascii(uri))
+        print(f"\notpauth URI: {uri}")
+        print(f"secret:      {secret}")
+        print("\nThe dashboard is now reachable over the tunnel behind a code, "
+              "and a valid code opens any shared page.")
+        return 0
+    secret = otp.read_secret()
+    if secret:
+        print("External OTP: on")
+        print(f"otpauth URI: {otp.provisioning_uri(secret, label)}")
+    else:
+        print("External OTP: off (dashboard is tailnet-only; use --on to enable)")
+    return 0
+
+
 def cmd_gallery(args) -> int:
     """Toggle the `/` preview gallery (a flag file in ~/.drop).
 
@@ -1127,6 +1164,14 @@ def main() -> None:
     p_idxpath.add_argument("--clear", action="store_true",
                            help="Move the dashboard back to /.")
     p_idxpath.set_defaults(func=cmd_index_path)
+
+    p_idxotp = sub.add_parser("index-otp",
+                              help="Enrol/show/disable the master TOTP (external dashboard + page bypass)")
+    p_idxotp.add_argument("--on", action="store_true",
+                          help="Enrol (idempotent) and show the QR + otpauth URI.")
+    p_idxotp.add_argument("--off", action="store_true",
+                          help="Disable external OTP.")
+    p_idxotp.set_defaults(func=cmd_index_otp)
 
     p_gallery = sub.add_parser("gallery",
                                help="Toggle the / preview gallery (on|off|status)")

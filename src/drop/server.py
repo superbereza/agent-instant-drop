@@ -21,7 +21,7 @@ from pathlib import Path
 import markdown
 from flask import Flask, Response, abort, make_response, request, send_file
 
-from . import config, storage
+from . import config, storage, otp
 from .auth import RateLimiter, verify_password, hash_password, generate_password
 from .manifest import iter_published, load_manifest, safe_path
 
@@ -652,7 +652,32 @@ def _dashboard_response():
         with no password the dashboard enumerates freely (your own tailnet).
     """
     if _request_is_external():
-        abort(404)
+        # Over the public tunnel the dashboard is reachable ONLY when the master
+        # TOTP is enrolled, and then only behind a code (7-day owner cookie).
+        # No OTP → the historical hard 404. Management (/_share) and /_download
+        # stay tailnet-only regardless (their own _request_is_external gate), so
+        # the external dashboard is strictly read/preview.
+        if not otp.is_enabled():
+            abort(404)
+        if request.method == "POST":
+            if not _rate_ok(_client_ip(), "__otp__"):
+                return make_response(_otp_form("Too many tries. Wait a minute and try again."), 429)
+            if not otp.verify(request.form.get("code", "")):
+                resp = make_response(_otp_form("That code didn't work. Try again."), 401)
+                resp.headers["Cache-Control"] = "no-store"
+                return resp
+            resp = make_response("", 303)
+            resp.headers["Location"] = request.path
+            resp.set_cookie("drop_otp", otp.cookie_token(otp.read_secret()),
+                            max_age=7 * 24 * 3600, httponly=True, samesite="Lax")
+            return resp
+        if not otp.cookie_ok(request.cookies.get("drop_otp")):
+            resp = make_response(_otp_form(), 401)
+            resp.headers["Cache-Control"] = "no-store"
+            return resp
+        # Authed owner over the tunnel: render the dashboard body. (Management
+        # and /_download remain tailnet-only via their own external gates.)
+        return _dashboard_ok()
 
     index_hash = _read_index_hash()
 
@@ -676,6 +701,13 @@ def _dashboard_response():
         resp.headers["Cache-Control"] = "no-store"
         return resp
 
+    return _dashboard_ok()
+
+
+def _dashboard_ok():
+    """Render the dashboard listing/gallery as a 200. Shared by the tailnet path
+    and the OTP-authed external path. The Share asset wires each page's Share
+    trigger; over the tunnel its management calls still fail closed."""
     sort = "asc" if request.args.get("sort") == "asc" else "desc"
     pages = _sorted_pages(storage.list_pages(), sort)
     if _gallery_enabled():
@@ -684,12 +716,84 @@ def _dashboard_response():
         body = _INDEX_TEMPLATE.format(
             controls=_sort_control(sort, None),
             listing=_list_items(pages) if pages else "<p>No pages published.</p>")
-    # The dashboard is tailnet-only (404 over the tunnel), so the Share asset is
-    # safe to include here; it wires every per-page Share trigger on this page.
     body = body + _SHARE_ASSET
+    # The OTP enroll control is a management surface → tailnet + management only
+    # (its /_index-otp calls 404 over the tunnel, so never render it there).
+    if not _request_is_external() and _management_allowed():
+        body = body + _otp_control()
     resp = make_response(body, 200)
     resp.headers["Cache-Control"] = "no-store"
     return resp
+
+
+def _otp_control() -> str:
+    """A floating 'External access (OTP)' control for the tailnet dashboard:
+    toggle enrollment, reveal the QR + otpauth:// string + secret for 1Password
+    / Google Authenticator."""
+    on = "1" if otp.is_enabled() else ""
+    return _OTP_CONTROL.replace("__ON__", on)
+
+
+_OTP_CONTROL = """\
+<style>
+ .ds-otpc{position:fixed;left:12px;bottom:12px;z-index:50;font-family:system-ui}
+ .ds-otpc .tgl{font:inherit;font-size:12.5px;cursor:pointer;display:inline-flex;gap:7px;align-items:center;
+   padding:7px 12px;border-radius:999px;background:Canvas;color:CanvasText;
+   border:0.5px solid color-mix(in srgb, CanvasText 22%, transparent);box-shadow:0 1px 5px rgba(0,0,0,.08)}
+ .ds-otpc .dot{width:8px;height:8px;border-radius:50%;background:color-mix(in srgb, CanvasText 30%, transparent)}
+ .ds-otpc.on .dot{background:#1ca45c}
+ .ds-otpc .pop{position:absolute;left:0;bottom:44px;width:300px;max-width:80vw;padding:16px;border-radius:12px;
+   background:Canvas;color:CanvasText;border:0.5px solid color-mix(in srgb, CanvasText 18%, transparent);
+   box-shadow:0 12px 34px rgba(0,0,0,.22);text-align:center}
+ .ds-otpc .pop[hidden]{display:none}
+ .ds-otpc .pop .qr{color:CanvasText;line-height:0;margin:2px auto 12px;max-width:180px}
+ .ds-otpc .pop .qr svg{width:100%;height:auto}
+ .ds-otpc .pop .lbl{font-size:11px;letter-spacing:.05em;text-transform:uppercase;
+   color:color-mix(in srgb, CanvasText 45%, transparent);margin:10px 0 2px;text-align:left}
+ .ds-otpc .pop code{display:block;font:12px ui-monospace,Menlo,monospace;word-break:break-all;text-align:left;
+   background:color-mix(in srgb, CanvasText 6%, transparent);padding:7px 9px;border-radius:7px}
+ .ds-otpc .pop .off{margin-top:14px;font:inherit;font-size:12.5px;cursor:pointer;color:#d6362c;
+   background:none;border:0;padding:4px}
+ .ds-otpc .hint{font-size:12px;color:color-mix(in srgb, CanvasText 55%, transparent);margin:0 0 6px}
+</style>
+<div class="ds-otpc" id="ds-otpc" data-on="__ON__">
+ <button class="tgl" id="ds-otp-tgl"><span class="dot"></span> External access (OTP)</button>
+ <div class="pop" id="ds-otp-pop" hidden></div>
+</div>
+<script>
+(function(){
+ var root=document.getElementById("ds-otpc"),
+     tgl=document.getElementById("ds-otp-tgl"),
+     pop=document.getElementById("ds-otp-pop");
+ function enabled(){return root.getAttribute("data-on")==="1";}
+ function paint(){root.classList.toggle("on",enabled());}
+ function post(action){
+  return fetch("/_index-otp",{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({action:action})}).then(function(r){return r.json();});
+ }
+ function showOn(info){
+  root.setAttribute("data-on","1");paint();
+  pop.innerHTML='<p class="hint">Scan in 1Password / Google Authenticator, or paste the string.</p>'+
+   '<div class="qr">'+info.qr_svg+'</div>'+
+   '<div class="lbl">otpauth</div><code>'+info.uri+'</code>'+
+   '<div class="lbl">secret</div><code>'+info.secret+'</code>'+
+   '<button class="off" id="ds-otp-off">Disable external access</button>';
+  pop.hidden=false;
+  document.getElementById("ds-otp-off").onclick=function(){
+   post("off").then(function(){root.setAttribute("data-on","");paint();pop.hidden=true;});
+  };
+ }
+ tgl.onclick=function(){
+  if(!pop.hidden){pop.hidden=true;return;}
+  post("on").then(showOn);
+ };
+ document.addEventListener("click",function(e){
+  if(!root.contains(e.target))pop.hidden=true;
+ });
+ paint();
+})();
+</script>
+"""
 
 
 @app.route("/", methods=["GET", "POST"])
@@ -821,6 +925,26 @@ def _share_response(page_id: str, page):
     return resp
 
 
+@app.route("/_index-otp", methods=["POST"])
+def index_otp_endpoint():
+    """Enrol / disable the master TOTP from the tailnet dashboard. Management
+    surface — tailnet-only (404 over the tunnel), gated by the index password
+    when one is set."""
+    if _request_is_external() or not _management_allowed():
+        abort(404)
+    action = (request.get_json(silent=True) or {}).get("action", "")
+    if action == "off":
+        otp.disable()
+        return make_response({"enabled": False}, 200)
+    if action == "on":
+        import socket
+        secret = otp.enable()
+        uri = otp.provisioning_uri(secret, f"drop ({socket.gethostname()})")
+        return make_response({"enabled": True, "secret": secret, "uri": uri,
+                              "qr_svg": otp.qr_svg(uri)}, 200)
+    return make_response({"error": "bad_action"}, 400)
+
+
 @app.route("/_share/<page_id>", methods=["GET", "POST"])
 def share_endpoint(page_id: str):
     if _request_is_external() or not _management_allowed():
@@ -934,6 +1058,7 @@ __ERR__
   <form method="post">
    <label class="sr-only" for="pw">Password</label>
    <input id="pw" type="password" name="password" placeholder="Password" autocomplete="current-password" autofocus>
+__OTP_FIELD__
    <button type="submit">View</button>
   </form>
   <p class="foot">Shared with <b>drop</b></p>
@@ -942,10 +1067,57 @@ __ERR__
 """
 
 
-def _login_form(error_msg: str = "") -> str:
+# The dashboard's external gate: a 6-digit authenticator code (master TOTP).
+# Reuses _LOGIN_FORM's stylesheet; the field is numeric (name="code").
+_OTP_FORM = _LOGIN_FORM.replace(
+    "input[type=password]", "input[type=text]"
+).replace(
+    "<title>drop — password</title>", "<title>drop — code</title>"
+).replace(
+    "<h1>Password required</h1>", "<h1>Enter your code</h1>"
+).replace(
+    '<p class="sub">This drop is password-protected.</p>',
+    '<p class="sub">Open your authenticator and enter the 6-digit code.</p>'
+).replace(
+    '''   <label class="sr-only" for="pw">Password</label>
+   <input id="pw" type="password" name="password" placeholder="Password" autocomplete="current-password" autofocus>
+__OTP_FIELD__
+   <button type="submit">View</button>''',
+    '''   <label class="sr-only" for="code">Authenticator code</label>
+   <input id="code" type="text" name="code" placeholder="000000" inputmode="numeric"
+          autocomplete="one-time-code" pattern="[0-9 ]*" maxlength="9" autofocus>
+   <button type="submit">Continue</button>'''
+)
+
+
+def _otp_form(error_msg: str = "") -> str:
     err = (f'<p class="err" role="alert">{html.escape(error_msg)}</p>'
            if error_msg else "")
-    return _LOGIN_FORM.replace("__ERR__", err).replace("__KEY_SVG__", _KEY_SVG)
+    return _OTP_FORM.replace("__ERR__", err).replace("__KEY_SVG__", _KEY_SVG)
+
+
+# The extra "or a code" field injected into the page login form when the master
+# TOTP is enrolled (owner-bypass). type=text so the password-input styling in
+# _LOGIN_FORM's CSS does not apply — a thin inline style keeps it on-brand.
+_OTP_FIELD_HTML = (
+    '   <div style="margin:4px 0 2px;font-size:11.5px;letter-spacing:.04em;'
+    'text-transform:uppercase;color:color-mix(in srgb, CanvasText 42%, transparent)">or a code</div>\n'
+    '   <label class="sr-only" for="code">Authenticator code</label>\n'
+    '   <input id="code" type="text" name="code" placeholder="000000" inputmode="numeric"\n'
+    '          autocomplete="one-time-code" pattern="[0-9 ]*" maxlength="9"\n'
+    '          style="width:100%;font:inherit;font-size:1rem;text-align:center;padding:12px 14px;'
+    'color:CanvasText;background:color-mix(in srgb, CanvasText 5%, transparent);'
+    'border:0.5px solid color-mix(in srgb, CanvasText 20%, transparent);border-radius:10px;outline:none">'
+)
+
+
+def _login_form(error_msg: str = "", *, with_otp: bool = False) -> str:
+    err = (f'<p class="err" role="alert">{html.escape(error_msg)}</p>'
+           if error_msg else "")
+    otp_field = _OTP_FIELD_HTML if with_otp else ""
+    return (_LOGIN_FORM.replace("__ERR__", err)
+            .replace("__KEY_SVG__", _KEY_SVG)
+            .replace("__OTP_FIELD__", otp_field))
 
 
 @app.route("/p/<page_id>/", defaults={"filepath": ""})
@@ -975,13 +1147,15 @@ def serve_page(page_id: str, filepath: str):
     # link reaches the public internet.
     cookie_name = f"drop_auth_{page_id}"
     if page.password_hash and _request_is_external():
-        cookie = request.cookies.get(cookie_name)
-        if cookie != page.password_hash:
+        # Either the page's own password cookie, or the master-TOTP owner cookie
+        # (a valid code = "I'm the owner", opens any shared page).
+        if (request.cookies.get(cookie_name) != page.password_hash
+                and not otp.cookie_ok(request.cookies.get("drop_otp"))):
             # 401, not 200: an unauthenticated GET must not look "healthy" to
             # uptime monitors / CDNs, and the password form must never be
             # cached in place of the real content. No WWW-Authenticate header
             # (the gate is cookie-based, not HTTP Basic).
-            resp = make_response(_login_form(), 401)
+            resp = make_response(_login_form(with_otp=otp.is_enabled()), 401)
             resp.headers["Cache-Control"] = "no-store"
             return resp
 
@@ -1075,8 +1249,9 @@ def download_page(page_id: str):
     # Password guards the public tunnel only; served freely on the tailnet
     # (same stance as serve_page).
     if page.password_hash and _request_is_external():
-        if request.cookies.get(f"drop_auth_{page_id}") != page.password_hash:
-            resp = make_response(_login_form(), 401)
+        if (request.cookies.get(f"drop_auth_{page_id}") != page.password_hash
+                and not otp.cookie_ok(request.cookies.get("drop_otp"))):
+            resp = make_response(_login_form(with_otp=otp.is_enabled()), 401)
             resp.headers["Cache-Control"] = "no-store"
             return resp
     src = page.source
@@ -1104,24 +1279,41 @@ def auth_page(page_id: str, filepath: str):
         abort(404)
 
     if not _rate_ok(_client_ip(), page_id):
-        return make_response(_login_form("Too many tries. Wait a minute and try again."), 429)
+        return make_response(_login_form("Too many tries. Wait a minute and try again.",
+                                         with_otp=otp.is_enabled()), 429)
 
     password = request.form.get("password", "")
-    if not verify_password(password, page.password_hash):
-        return make_response(_login_form("That password didn't work. Try again."), 401)
+    if verify_password(password, page.password_hash):
+        # Success — set the page cookie and redirect to GET.
+        resp = make_response("", 303)
+        resp.headers["Location"] = request.path
+        resp.set_cookie(f"drop_auth_{page_id}", page.password_hash,
+                        max_age=15 * 60, httponly=True, samesite="Lax")
+        return resp
 
-    # Success — set cookie and redirect to GET
-    resp = make_response("", 303)
-    resp.headers["Location"] = request.path
-    cookie_name = f"drop_auth_{page_id}"
-    resp.set_cookie(
-        cookie_name,
-        page.password_hash,
-        max_age=15 * 60,  # 15 minutes
-        httponly=True,
-        samesite="Lax",
-    )
-    return resp
+    # Owner-bypass: when the master TOTP is enrolled, a valid code opens the
+    # page and sets the 7-day owner cookie (the same cookie used everywhere).
+    # The code may come from the dedicated field or be typed into the password
+    # box — but only treat an all-digits password as a code, so a wrong textual
+    # password never burns the shared OTP budget.
+    code = request.form.get("code", "").strip()
+    if not code and password.strip().isdigit():
+        code = password.strip()
+    if otp.is_enabled() and code:
+        # Master-code guesses share one bucket across all pages (key __otp__),
+        # so the brute-force budget doesn't scale with the number of page IDs.
+        if not _rate_ok(_client_ip(), "__otp__"):
+            return make_response(_login_form("Too many tries. Wait a minute and try again.",
+                                             with_otp=True), 429)
+        if otp.verify(code):
+            resp = make_response("", 303)
+            resp.headers["Location"] = request.path
+            resp.set_cookie("drop_otp", otp.cookie_token(otp.read_secret()),
+                            max_age=7 * 24 * 3600, httponly=True, samesite="Lax")
+            return resp
+
+    return make_response(_login_form("That password didn't work. Try again.",
+                                     with_otp=otp.is_enabled()), 401)
 
 
 # ---- Entry point used by lifecycle/server.py ----

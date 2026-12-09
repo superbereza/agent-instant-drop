@@ -8,7 +8,9 @@ from pathlib import Path
 
 import pytest
 
-from drop import storage, server, auth, config
+import pyotp
+
+from drop import storage, server, auth, config, otp
 
 
 @pytest.fixture
@@ -336,6 +338,196 @@ def test_tunnel_cannot_login_to_tailnet_only_page(client, drop_home, tmp_path):
     _mk_static(drop_home, tmp_path, "tnpost")
     r = client.post("/p/tnpost/", data={"password": "x"}, headers=_TUNNEL_HDR)
     assert r.status_code == 404
+
+
+# ---- External dashboard behind master TOTP ----
+
+
+def test_external_dashboard_404_when_otp_disabled(client, drop_home):
+    # Unchanged default: the dashboard is tailnet-only over the tunnel.
+    assert client.get("/", headers=_TUNNEL_HDR).status_code == 404
+
+
+def test_external_dashboard_shows_code_form_when_enabled(client, drop_home):
+    otp.enable()
+    r = client.get("/", headers=_TUNNEL_HDR)
+    assert r.status_code == 401
+    assert 'name="code"' in r.get_data(as_text=True)
+
+
+def test_external_dashboard_opens_with_valid_code(client, drop_home):
+    server._ip_limiter._attempts.clear()
+    server._global_limiter._attempts.clear()
+    s = otp.enable()
+    r = client.post("/", data={"code": pyotp.TOTP(s).now()}, headers=_TUNNEL_HDR)
+    assert r.status_code == 303
+    assert "drop_otp" in r.headers.get("Set-Cookie", "")
+
+
+def test_external_dashboard_rejects_bad_code(client, drop_home):
+    server._ip_limiter._attempts.clear()
+    server._global_limiter._attempts.clear()
+    otp.enable()
+    r = client.post("/", data={"code": "000000"}, headers=_TUNNEL_HDR)
+    assert r.status_code == 401
+    assert 'name="code"' in r.get_data(as_text=True)
+
+
+def test_external_dashboard_opens_with_valid_cookie(client, drop_home):
+    s = otp.enable()
+    client.set_cookie("drop_otp", otp.cookie_token(s))
+    r = client.get("/", headers=_TUNNEL_HDR)
+    assert r.status_code == 200
+
+
+def test_external_dashboard_404_when_disabled_even_with_cookie(client, drop_home):
+    s = otp.enable()
+    tok = otp.cookie_token(s)
+    otp.disable()
+    client.set_cookie("drop_otp", tok)
+    assert client.get("/", headers=_TUNNEL_HDR).status_code == 404
+
+
+def test_otp_login_rate_limited(client, drop_home):
+    server._ip_limiter._attempts.clear()
+    server._global_limiter._attempts.clear()
+    otp.enable()
+    for _ in range(5):
+        client.post("/", data={"code": "000000"}, headers=_TUNNEL_HDR)
+    assert client.post("/", data={"code": "000000"}, headers=_TUNNEL_HDR).status_code == 429
+
+
+def test_page_otp_attempts_share_global_bucket(client, drop_home, tmp_path):
+    # Master-code guesses via page login forms draw on the SAME __otp__ bucket
+    # as the dashboard, so the brute-force budget does not scale with the number
+    # of shared page IDs an attacker knows.
+    server._ip_limiter._attempts.clear()
+    server._global_limiter._attempts.clear()
+    otp.enable()
+    _mk_static(drop_home, tmp_path, "pbkA", password_hash=auth.hash_password("pw"))
+    _mk_static(drop_home, tmp_path, "pbkB", password_hash=auth.hash_password("pw"))
+    for _ in range(5):
+        client.post("/p/pbkA/", data={"code": "000000"}, headers=_TUNNEL_HDR)
+    # 6th master-code attempt, on a DIFFERENT page, is already over the shared cap.
+    r = client.post("/p/pbkB/", data={"code": "000000"}, headers=_TUNNEL_HDR)
+    assert r.status_code == 429
+
+
+def test_wrong_text_password_does_not_burn_otp_bucket(client, drop_home, tmp_path):
+    # A non-numeric wrong password must not consume the shared __otp__ budget,
+    # else spamming a page's password would DoS the owner's own code logins.
+    server._ip_limiter._attempts.clear()
+    server._global_limiter._attempts.clear()
+    otp.enable()
+    _mk_static(drop_home, tmp_path, "pbkC", password_hash=auth.hash_password("pw"))
+    for _ in range(5):
+        client.post("/p/pbkC/", data={"password": "wrongtext"}, headers=_TUNNEL_HDR)
+    # The dashboard's code login still has its full __otp__ budget (401, not 429).
+    r = client.post("/", data={"code": "000000"}, headers=_TUNNEL_HDR)
+    assert r.status_code == 401
+
+
+# ---- Tailnet enroll endpoint /_index-otp ----
+
+
+def test_index_otp_endpoint_enables(client, drop_home):
+    r = client.post("/_index-otp", json={"action": "on"})
+    assert r.status_code == 200
+    body = r.get_json()
+    assert body["enabled"] is True
+    assert body["uri"].startswith("otpauth://totp/")
+    assert "<svg" in body["qr_svg"]
+    assert body["secret"]
+    assert otp.is_enabled()
+
+
+def test_index_otp_endpoint_disables(client, drop_home):
+    otp.enable()
+    r = client.post("/_index-otp", json={"action": "off"})
+    assert r.status_code == 200
+    assert r.get_json()["enabled"] is False
+    assert not otp.is_enabled()
+
+
+def test_index_otp_endpoint_404_external(client, drop_home):
+    assert client.post("/_index-otp", json={"action": "on"},
+                       headers=_TUNNEL_HDR).status_code == 404
+
+
+def test_index_otp_endpoint_gated_by_index_password(client, drop_home):
+    (Path(drop_home) / "index.hash").write_text(auth.hash_password("pw"))
+    # No auth cookie → management refused.
+    assert client.post("/_index-otp", json={"action": "on"}).status_code in (401, 404)
+    assert not otp.is_enabled()
+
+
+def test_dashboard_has_otp_control(client, drop_home):
+    (Path(drop_home) / "gallery.on").write_text("on\n")
+    assert "_index-otp" in client.get("/").get_data(as_text=True)
+
+
+# ---- Shared-page owner-bypass via master TOTP ----
+
+
+def test_external_page_opens_with_otp_cookie(client, drop_home, tmp_path):
+    s = otp.enable()
+    _mk_static(drop_home, tmp_path, "pgotp", password_hash=auth.hash_password("secret-pw"))
+    client.set_cookie("drop_otp", otp.cookie_token(s))
+    assert client.get("/p/pgotp/", headers=_TUNNEL_HDR).status_code == 200
+
+
+def test_external_download_opens_with_otp_cookie(client, drop_home, tmp_path):
+    s = otp.enable()
+    _mk_static(drop_home, tmp_path, "pgdl", password_hash=auth.hash_password("secret-pw"))
+    client.set_cookie("drop_otp", otp.cookie_token(s))
+    assert client.get("/_download/pgdl", headers=_TUNNEL_HDR).status_code == 200
+
+
+def test_external_page_login_accepts_totp(client, drop_home, tmp_path):
+    server._ip_limiter._attempts.clear()
+    server._global_limiter._attempts.clear()
+    s = otp.enable()
+    _mk_static(drop_home, tmp_path, "pgtotp", password_hash=auth.hash_password("secret-pw"))
+    r = client.post("/p/pgtotp/", data={"code": pyotp.TOTP(s).now()}, headers=_TUNNEL_HDR)
+    assert r.status_code == 303
+    assert "drop_otp" in r.headers.get("Set-Cookie", "")
+
+
+def test_page_login_form_shows_otp_when_enabled(client, drop_home, tmp_path):
+    otp.enable()
+    _mk_static(drop_home, tmp_path, "pgf1", password_hash=auth.hash_password("secret-pw"))
+    assert 'name="code"' in client.get("/p/pgf1/", headers=_TUNNEL_HDR).get_data(as_text=True)
+
+
+def test_page_login_form_hides_otp_when_disabled(client, drop_home, tmp_path):
+    _mk_static(drop_home, tmp_path, "pgf2", password_hash=auth.hash_password("secret-pw"))
+    assert 'name="code"' not in client.get("/p/pgf2/", headers=_TUNNEL_HDR).get_data(as_text=True)
+
+
+def test_page_cookie_ignored_when_otp_disabled(client, drop_home, tmp_path):
+    s = otp.enable()
+    tok = otp.cookie_token(s)
+    _mk_static(drop_home, tmp_path, "pgf3", password_hash=auth.hash_password("secret-pw"))
+    otp.disable()
+    client.set_cookie("drop_otp", tok)
+    assert client.get("/p/pgf3/", headers=_TUNNEL_HDR).status_code == 401
+
+
+def test_tailnet_only_page_still_404_with_otp(client, drop_home, tmp_path):
+    s = otp.enable()
+    _mk_static(drop_home, tmp_path, "privotp")  # state A: no password, not public
+    client.set_cookie("drop_otp", otp.cookie_token(s))
+    assert client.get("/p/privotp/", headers=_TUNNEL_HDR).status_code == 404
+
+
+def test_page_still_opens_with_its_own_password(client, drop_home, tmp_path):
+    server._ip_limiter._attempts.clear()
+    server._global_limiter._attempts.clear()
+    otp.enable()
+    _mk_static(drop_home, tmp_path, "pgpw", password_hash=auth.hash_password("secret-pw"))
+    r = client.post("/p/pgpw/", data={"password": "secret-pw"}, headers=_TUNNEL_HDR)
+    assert r.status_code == 303
+    assert "drop_auth_pgpw" in r.headers.get("Set-Cookie", "")
 
 
 # ---- Gallery (drop gallery on) ----
