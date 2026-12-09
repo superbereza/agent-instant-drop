@@ -998,17 +998,19 @@ def share_endpoint(page_id: str):
 
 # ---- Page serving ----
 
-# Styled to drop's own interface language: system Canvas/CanvasText colors
-# (auto light/dark), the .ds-primary blue accent (#0a74e6 / #4a9bff), the 🔑
-# password glyph, hairline borders and small radii — same vocabulary as the
-# dashboard and the Share menu. The {err} block uses a __ERR__ sentinel so the
-# CSS braces need no escaping; it's filled by _login_form().
-_LOGIN_FORM = """\
+# One auth form, two fillings: the page/dashboard password login and the TOTP
+# code entry. Styled to drop's own interface language — system Canvas/CanvasText
+# colors (auto light/dark), the .ds-primary blue accent (#0a74e6 / #4a9bff), the
+# drawn key glyph, hairline borders and small radii. Sentinels (__TITLE__,
+# __HEADING__, __SUB__, __FIELD__, __ERR__, __KEY_SVG__) are filled by
+# _auth_form(), so the CSS braces need no escaping. The input CSS targets both
+# text and password fields, so password and numeric-code inputs look identical.
+_AUTH_FORM_TMPL = """\
 <!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>drop — password</title>
+<title>drop — __TITLE__</title>
 <style>
  html{color-scheme:light dark}
  *{box-sizing:border-box}
@@ -1025,14 +1027,16 @@ _LOGIN_FORM = """\
  .sub{margin:0 0 20px;font-size:13.5px;line-height:1.45;
    color:color-mix(in srgb, CanvasText 55%, transparent)}
  form{display:grid;gap:9px}
- input[type=password]{width:100%;font:inherit;font-size:1rem;text-align:center;
+ .cue{font-size:11.5px;letter-spacing:.04em;text-transform:uppercase;text-align:left;
+   margin:4px 0 2px;color:color-mix(in srgb, CanvasText 42%, transparent)}
+ input[type=password],input[type=text]{width:100%;font:inherit;font-size:1rem;text-align:center;
    padding:12px 14px;color:CanvasText;background:color-mix(in srgb, CanvasText 5%, transparent);
    border:0.5px solid color-mix(in srgb, CanvasText 20%, transparent);border-radius:10px;
    outline:none;transition:border-color .15s, box-shadow .15s}
- input[type=password]::placeholder{color:color-mix(in srgb, CanvasText 45%, transparent)}
- input[type=password]:focus{border-color:#0a74e6;box-shadow:0 0 0 3px color-mix(in srgb,#0a74e6 22%,transparent)}
+ input::placeholder{color:color-mix(in srgb, CanvasText 45%, transparent)}
+ input[type=password]:focus,input[type=text]:focus{border-color:#0a74e6;box-shadow:0 0 0 3px color-mix(in srgb,#0a74e6 22%,transparent)}
  @media (prefers-color-scheme:dark){
-   input[type=password]:focus{border-color:#4a9bff;box-shadow:0 0 0 3px color-mix(in srgb,#4a9bff 26%,transparent)}}
+   input[type=password]:focus,input[type=text]:focus{border-color:#4a9bff;box-shadow:0 0 0 3px color-mix(in srgb,#4a9bff 26%,transparent)}}
  button{font:inherit;font-weight:600;font-size:.95rem;color:#fff;background:#0a74e6;
    border:0;border-radius:10px;padding:12px 16px;cursor:pointer;transition:filter .15s,transform .02s}
  @media (prefers-color-scheme:dark){button{background:#4a9bff;color:#06121f}}
@@ -1052,72 +1056,65 @@ _LOGIN_FORM = """\
 </head><body>
  <main class="card">
   <div class="key" aria-hidden="true">__KEY_SVG__</div>
-  <h1>Password required</h1>
-  <p class="sub">This drop is password-protected.</p>
+  <h1>__HEADING__</h1>
+  <p class="sub">__SUB__</p>
 __ERR__
   <form method="post">
-   <label class="sr-only" for="pw">Password</label>
-   <input id="pw" type="password" name="password" placeholder="Password" autocomplete="current-password" autofocus>
-__OTP_FIELD__
-   <button type="submit">View</button>
+__FIELD__
   </form>
   <p class="foot">Shared with <b>drop</b></p>
  </main>
 </body></html>
 """
 
-
-# The dashboard's external gate: a 6-digit authenticator code (master TOTP).
-# Reuses _LOGIN_FORM's stylesheet; the field is numeric (name="code").
-_OTP_FORM = _LOGIN_FORM.replace(
-    "input[type=password]", "input[type=text]"
-).replace(
-    "<title>drop — password</title>", "<title>drop — code</title>"
-).replace(
-    "<h1>Password required</h1>", "<h1>Enter your code</h1>"
-).replace(
-    '<p class="sub">This drop is password-protected.</p>',
-    '<p class="sub">Open your authenticator and enter the 6-digit code.</p>'
-).replace(
-    '''   <label class="sr-only" for="pw">Password</label>
-   <input id="pw" type="password" name="password" placeholder="Password" autocomplete="current-password" autofocus>
-__OTP_FIELD__
-   <button type="submit">View</button>''',
-    '''   <label class="sr-only" for="code">Authenticator code</label>
-   <input id="code" type="text" name="code" placeholder="000000" inputmode="numeric"
-          autocomplete="one-time-code" pattern="[0-9 ]*" maxlength="9" autofocus>
-   <button type="submit">Continue</button>'''
+# Form field fragments (3-space indent to sit under <form>). Composed into the
+# __FIELD__ slot by _login_form / _otp_form.
+_PW_INPUT = (
+    '   <label class="sr-only" for="pw">Password</label>\n'
+    '   <input id="pw" type="password" name="password" placeholder="Password" autocomplete="current-password" autofocus>'
 )
-
-
-def _otp_form(error_msg: str = "") -> str:
-    err = (f'<p class="err" role="alert">{html.escape(error_msg)}</p>'
-           if error_msg else "")
-    return _OTP_FORM.replace("__ERR__", err).replace("__KEY_SVG__", _KEY_SVG)
-
-
-# The extra "or a code" field injected into the page login form when the master
-# TOTP is enrolled (owner-bypass). type=text so the password-input styling in
-# _LOGIN_FORM's CSS does not apply — a thin inline style keeps it on-brand.
-_OTP_FIELD_HTML = (
-    '   <div style="margin:4px 0 2px;font-size:11.5px;letter-spacing:.04em;'
-    'text-transform:uppercase;color:color-mix(in srgb, CanvasText 42%, transparent)">or a code</div>\n'
+_VIEW_BTN = '   <button type="submit">View</button>'
+_CODE_INPUT = (
     '   <label class="sr-only" for="code">Authenticator code</label>\n'
     '   <input id="code" type="text" name="code" placeholder="000000" inputmode="numeric"\n'
-    '          autocomplete="one-time-code" pattern="[0-9 ]*" maxlength="9"\n'
-    '          style="width:100%;font:inherit;font-size:1rem;text-align:center;padding:12px 14px;'
-    'color:CanvasText;background:color-mix(in srgb, CanvasText 5%, transparent);'
-    'border:0.5px solid color-mix(in srgb, CanvasText 20%, transparent);border-radius:10px;outline:none">'
+    '          autocomplete="one-time-code" pattern="[0-9 ]*" maxlength="9" autofocus>'
 )
+_CONTINUE_BTN = '   <button type="submit">Continue</button>'
+# The "or a code" owner-bypass field added to the page login form when the
+# master TOTP is enrolled (no autofocus — the password field keeps it).
+_OTP_EXTRA = (
+    '   <div class="cue">or a code</div>\n'
+    '   <label class="sr-only" for="code">Authenticator code</label>\n'
+    '   <input id="code" type="text" name="code" placeholder="000000" inputmode="numeric"\n'
+    '          autocomplete="one-time-code" pattern="[0-9 ]*" maxlength="9">'
+)
+
+
+def _auth_form(*, title: str, heading: str, sub: str, field: str,
+               error_msg: str = "") -> str:
+    err = (f'<p class="err" role="alert">{html.escape(error_msg)}</p>'
+           if error_msg else "")
+    return (_AUTH_FORM_TMPL
+            .replace("__TITLE__", title)
+            .replace("__HEADING__", heading)
+            .replace("__SUB__", sub)
+            .replace("__FIELD__", field)
+            .replace("__ERR__", err)
+            .replace("__KEY_SVG__", _KEY_SVG))
 
 
 def _login_form(error_msg: str = "", *, with_otp: bool = False) -> str:
-    err = (f'<p class="err" role="alert">{html.escape(error_msg)}</p>'
-           if error_msg else "")
-    otp_field = _OTP_FIELD_HTML if with_otp else ""
-    return (_LOGIN_FORM.replace("__ERR__", err)
-            .replace("__KEY_SVG__", _KEY_SVG)
-            .replace("__OTP_FIELD__", otp_field))
+    parts = [_PW_INPUT] + ([_OTP_EXTRA] if with_otp else []) + [_VIEW_BTN]
+    return _auth_form(title="password", heading="Password required",
+                      sub="This drop is password-protected.",
+                      field="\n".join(parts), error_msg=error_msg)
+
+
+def _otp_form(error_msg: str = "") -> str:
+    return _auth_form(title="code", heading="Enter your code",
+                      sub="Open your authenticator and enter the 6-digit code.",
+                      field="\n".join([_CODE_INPUT, _CONTINUE_BTN]),
+                      error_msg=error_msg)
 
 
 @app.route("/p/<page_id>/", defaults={"filepath": ""})
