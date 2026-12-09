@@ -238,6 +238,36 @@ _DOWNLOAD_SVG = (
     'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
     '<path d="M12 4v11"/><path d="M8.5 11.5 12 15l3.5-3.5"/><path d="M5 20h14"/></svg>'
 )
+# Icons below use SINGLE-quoted attributes so the same markup is safe inside both
+# Python f-strings and JS double-quoted string literals (the Share menu embeds them).
+_TRASH_SVG = (
+    "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.7' "
+    "stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'>"
+    "<path d='M4 7h16'/><path d='M10 11v6'/><path d='M14 11v6'/>"
+    "<path d='M6 7l1 13a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-13'/><path d='M9 7V4h6v3'/></svg>"
+)
+_KEY_SVG = (
+    "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.7' "
+    "stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'>"
+    "<circle cx='8' cy='15' r='4.2'/><path d='M11 12 20 3'/><path d='M16.5 6.5 19 9'/>"
+    "<path d='M14.5 8.5 16.5 10.5'/></svg>"
+)
+_LOCK_SVG = (
+    "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.7' "
+    "stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'>"
+    "<rect x='5' y='11' width='14' height='9' rx='2'/><path d='M8 11V8a4 4 0 0 1 8 0v3'/></svg>"
+)
+_GLOBE_SVG = (
+    "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.7' "
+    "stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'>"
+    "<circle cx='12' cy='12' r='8.5'/><path d='M3.5 12h17'/>"
+    "<path d='M12 3.5c2.6 2.6 2.6 14.4 0 17c-2.6-2.6-2.6-14.4 0-17z'/></svg>"
+)
+_DOTS_SVG = (
+    "<svg viewBox='0 0 24 24' fill='currentColor' stroke='none' aria-hidden='true'>"
+    "<circle cx='5' cy='12' r='1.5'/><circle cx='12' cy='12' r='1.5'/>"
+    "<circle cx='19' cy='12' r='1.5'/></svg>"
+)
 
 
 def _share_trigger(pid: str) -> str:
@@ -365,6 +395,7 @@ _SHARE_ASSET = r'''<!--drop-share-asset-->
  .ds-name{font-weight:600;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
  .ds-state{display:flex;align-items:center;gap:5px;margin-top:2px;
    color:color-mix(in srgb, var(--ds-ink,CanvasText) 55%, transparent);font-size:12px}
+ .ds-state svg{width:13px;height:13px;flex:none}
  .ds-state.ds-warn{color:#d6362c}
  @media (prefers-color-scheme:dark){.ds-state.ds-warn{color:#ff6a60}}
  .ds-sep{height:0.5px;background:color-mix(in srgb, var(--ds-ink,CanvasText) 14%, transparent);margin:4px 0}
@@ -404,7 +435,7 @@ _SHARE_ASSET = r'''<!--drop-share-asset-->
   var toastEl=null,tT=null;
   function toast(m){if(!toastEl){toastEl=document.createElement("div");toastEl.className="ds-toast";document.body.appendChild(toastEl);}toastEl.textContent=m;toastEl.classList.add("ds-show");clearTimeout(tT);tT=setTimeout(function(){toastEl.classList.remove("ds-show");},1500);}
   function copy(v){try{navigator.clipboard&&navigator.clipboard.writeText(v);}catch(e){} toast("Copied");}
-  var CHIP={A:["🔒","Tailnet only",""],B:["🔑","Password-protected",""],C:["🌐","Public on the internet","ds-warn"]};
+  var CHIP={A:["__LOCK_SVG__","Tailnet only",""],B:["__KEY_SVG__","Password-protected",""],C:["__GLOBE_SVG__","Public on the internet","ds-warn"]};
   function linkRow(label,val){return '<button class="ds-row" data-copy="'+esc(val)+'"><span class="ds-t"><span class="ds-lbl">'+esc(label)+'</span><span class="ds-sub ds-mono">'+esc(val)+'</span></span><span class="ds-copy">⧉</span></button>';}
   function actRow(action,label,cls,sub){return '<button class="ds-row'+(cls?" "+cls:"")+'" data-action="'+action+'"><span class="ds-t"><span class="ds-lbl">'+esc(label)+'</span>'+(sub?'<span class="ds-sub">'+esc(sub)+'</span>':'')+'</span></button>';}
   function render(info){
@@ -465,6 +496,12 @@ _SHARE_ASSET = r'''<!--drop-share-asset-->
 })();
 </script>
 '''
+# Inject the drawn icons into the Share-menu asset (sentinels keep the JS a plain
+# literal; the SVGs use single-quoted attrs so they sit safely in the JS strings).
+_SHARE_ASSET = (_SHARE_ASSET
+                .replace("__LOCK_SVG__", _LOCK_SVG)
+                .replace("__KEY_SVG__", _KEY_SVG)
+                .replace("__GLOBE_SVG__", _GLOBE_SVG))
 
 
 def _bar(page_id: str, with_share: bool) -> str:
@@ -745,7 +782,8 @@ _LOGIN_FORM = """\
    border:0.5px solid color-mix(in srgb, CanvasText 16%, transparent);
    border-radius:14px;background:Canvas;box-shadow:0 10px 34px rgba(0,0,0,.14)}
  @media (prefers-color-scheme:dark){.card{box-shadow:0 10px 34px rgba(0,0,0,.4)}}
- .key{font-size:30px;line-height:1;margin:2px 0 14px}
+ .key{line-height:0;margin:2px 0 14px;color:color-mix(in srgb, CanvasText 55%, transparent)}
+ .key svg{width:34px;height:34px}
  h1{margin:0 0 4px;font-size:1.25rem;font-weight:600;letter-spacing:-.01em}
  .sub{margin:0 0 20px;font-size:13.5px;line-height:1.45;
    color:color-mix(in srgb, CanvasText 55%, transparent)}
@@ -776,7 +814,7 @@ _LOGIN_FORM = """\
 </style>
 </head><body>
  <main class="card">
-  <div class="key" aria-hidden="true">🔑</div>
+  <div class="key" aria-hidden="true">__KEY_SVG__</div>
   <h1>Password required</h1>
   <p class="sub">This drop is password-protected.</p>
 __ERR__
@@ -794,7 +832,7 @@ __ERR__
 def _login_form(error_msg: str = "") -> str:
     err = (f'<p class="err" role="alert">{html.escape(error_msg)}</p>'
            if error_msg else "")
-    return _LOGIN_FORM.replace("__ERR__", err)
+    return _LOGIN_FORM.replace("__ERR__", err).replace("__KEY_SVG__", _KEY_SVG)
 
 
 @app.route("/p/<page_id>/", defaults={"filepath": ""})

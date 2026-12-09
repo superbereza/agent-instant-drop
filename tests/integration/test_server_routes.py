@@ -198,10 +198,11 @@ def test_login_form_uses_drop_interface_styling(client, drop_home, tmp_path):
     _mk_static(drop_home, tmp_path, "styled", password_hash=auth.hash_password("pw"))
     body = client.get("/p/styled/", headers=_TUNNEL_HDR).data.decode()
     # drop's own interface vocabulary: system Canvas colors, the .ds-primary
-    # blue accent, the password glyph, and the "View" verb.
+    # blue accent, the drawn key glyph (SVG, not emoji), and the "View" verb.
     assert "CanvasText" in body
     assert "#0a74e6" in body
-    assert "\U0001F511" in body            # 🔑
+    assert "\U0001F511" not in body        # no 🔑 emoji — it's a drawn SVG now
+    assert '<div class="key"' in body and "<svg" in body
     assert ">View<" in body
 
 
