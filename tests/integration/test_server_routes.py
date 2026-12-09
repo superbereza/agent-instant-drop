@@ -397,6 +397,36 @@ def test_otp_login_rate_limited(client, drop_home):
     assert client.post("/", data={"code": "000000"}, headers=_TUNNEL_HDR).status_code == 429
 
 
+def test_page_otp_attempts_share_global_bucket(client, drop_home, tmp_path):
+    # Master-code guesses via page login forms draw on the SAME __otp__ bucket
+    # as the dashboard, so the brute-force budget does not scale with the number
+    # of shared page IDs an attacker knows.
+    server._ip_limiter._attempts.clear()
+    server._global_limiter._attempts.clear()
+    otp.enable()
+    _mk_static(drop_home, tmp_path, "pbkA", password_hash=auth.hash_password("pw"))
+    _mk_static(drop_home, tmp_path, "pbkB", password_hash=auth.hash_password("pw"))
+    for _ in range(5):
+        client.post("/p/pbkA/", data={"code": "000000"}, headers=_TUNNEL_HDR)
+    # 6th master-code attempt, on a DIFFERENT page, is already over the shared cap.
+    r = client.post("/p/pbkB/", data={"code": "000000"}, headers=_TUNNEL_HDR)
+    assert r.status_code == 429
+
+
+def test_wrong_text_password_does_not_burn_otp_bucket(client, drop_home, tmp_path):
+    # A non-numeric wrong password must not consume the shared __otp__ budget,
+    # else spamming a page's password would DoS the owner's own code logins.
+    server._ip_limiter._attempts.clear()
+    server._global_limiter._attempts.clear()
+    otp.enable()
+    _mk_static(drop_home, tmp_path, "pbkC", password_hash=auth.hash_password("pw"))
+    for _ in range(5):
+        client.post("/p/pbkC/", data={"password": "wrongtext"}, headers=_TUNNEL_HDR)
+    # The dashboard's code login still has its full __otp__ budget (401, not 429).
+    r = client.post("/", data={"code": "000000"}, headers=_TUNNEL_HDR)
+    assert r.status_code == 401
+
+
 # ---- Tailnet enroll endpoint /_index-otp ----
 
 

@@ -1291,11 +1291,20 @@ def auth_page(page_id: str, filepath: str):
                         max_age=15 * 60, httponly=True, samesite="Lax")
         return resp
 
-    # Owner-bypass: when the master TOTP is enrolled, a valid code (from the
-    # "or a code" field, or typed into the password box) opens the page and
-    # sets the 7-day owner cookie — the same cookie used everywhere.
-    if otp.is_enabled():
-        code = request.form.get("code", "") or password
+    # Owner-bypass: when the master TOTP is enrolled, a valid code opens the
+    # page and sets the 7-day owner cookie (the same cookie used everywhere).
+    # The code may come from the dedicated field or be typed into the password
+    # box — but only treat an all-digits password as a code, so a wrong textual
+    # password never burns the shared OTP budget.
+    code = request.form.get("code", "").strip()
+    if not code and password.strip().isdigit():
+        code = password.strip()
+    if otp.is_enabled() and code:
+        # Master-code guesses share one bucket across all pages (key __otp__),
+        # so the brute-force budget doesn't scale with the number of page IDs.
+        if not _rate_ok(_client_ip(), "__otp__"):
+            return make_response(_login_form("Too many tries. Wait a minute and try again.",
+                                             with_otp=True), 429)
         if otp.verify(code):
             resp = make_response("", 303)
             resp.headers["Location"] = request.path

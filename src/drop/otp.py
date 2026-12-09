@@ -51,8 +51,17 @@ def enable() -> str:
     secret = pyotp.random_base32()
     f = _otp_file()
     f.parent.mkdir(parents=True, exist_ok=True)
-    f.write_text(secret + "\n")
-    os.chmod(f, 0o600)
+    # Create 0600 atomically (O_EXCL + mode) — never a world-readable window
+    # between write and chmod. A racing concurrent enable() loses O_EXCL and
+    # falls back to the secret the winner wrote.
+    try:
+        fd = os.open(f, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        return read_secret() or secret
+    try:
+        os.write(fd, (secret + "\n").encode("utf-8"))
+    finally:
+        os.close(fd)
     return secret
 
 
