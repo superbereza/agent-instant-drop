@@ -1,0 +1,92 @@
+"""thumbs.py — per-page preview thumbnails. Images/PDFs render via PyMuPDF with
+no browser; HTML/decks/apps need a chromium binary (feature-gated). A failed or
+unsupported render returns None (the gallery falls back to the live iframe), and
+never raises."""
+
+import os
+import time
+
+import pymupdf as fitz
+
+from drop import thumbs, storage
+
+_PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+
+
+def _img(tmp_path, name="a.png"):
+    pix = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 400, 300))
+    pix.clear_with(200)
+    p = tmp_path / name
+    pix.save(str(p))
+    return p
+
+
+def _pdf(tmp_path, name="a.pdf"):
+    doc = fitz.open()
+    doc.new_page(width=612, height=792)
+    p = tmp_path / name
+    doc.save(str(p))
+    doc.close()
+    return p
+
+
+def _page(pid, source, type="static"):
+    return storage.Page(page_id=pid, source=source, type=type)
+
+
+def test_render_image_without_browser(drop_home, tmp_path, monkeypatch):
+    monkeypatch.setattr(thumbs, "find_browser", lambda: None)
+    out = thumbs.render(_page("img1", _img(tmp_path)), "http://127.0.0.1:0")
+    assert out and out.exists() and out.read_bytes()[:8] == _PNG_MAGIC
+
+
+def test_render_pdf_without_browser(drop_home, tmp_path, monkeypatch):
+    monkeypatch.setattr(thumbs, "find_browser", lambda: None)
+    out = thumbs.render(_page("pdf1", _pdf(tmp_path)), "http://127.0.0.1:0")
+    assert out and out.exists() and out.read_bytes()[:8] == _PNG_MAGIC
+
+
+def test_render_caps_width(drop_home, tmp_path, monkeypatch):
+    monkeypatch.setattr(thumbs, "find_browser", lambda: None)
+    out = thumbs.render(_page("imgw", _img(tmp_path)), "http://127.0.0.1:0")
+    assert fitz.open(str(out))[0].rect.width <= thumbs.MAX_W + 1
+
+
+def test_render_bad_source_returns_none(drop_home, tmp_path, monkeypatch):
+    monkeypatch.setattr(thumbs, "find_browser", lambda: None)
+    bad = tmp_path / "x.png"
+    bad.write_text("not an image")
+    assert thumbs.render(_page("bad", bad), "http://127.0.0.1:0") is None
+
+
+def test_can_thumb_gating(drop_home, tmp_path, monkeypatch):
+    img = _page("i", _img(tmp_path, "i.png"))
+    h = tmp_path / "h.html"
+    h.write_text("<h1>x</h1>")
+    htm = _page("h", h)
+    monkeypatch.setattr(thumbs, "find_browser", lambda: None)
+    assert thumbs.can_thumb(img) is True
+    assert thumbs.can_thumb(htm) is False
+    monkeypatch.setattr(thumbs, "find_browser", lambda: "/usr/bin/chromium")
+    assert thumbs.can_thumb(htm) is True
+
+
+def test_can_thumb_app_page_no_browser(drop_home, tmp_path, monkeypatch):
+    monkeypatch.setattr(thumbs, "find_browser", lambda: None)
+    assert thumbs.can_thumb(_page("app", tmp_path, type="app")) is False
+
+
+def test_is_fresh_tracks_source_mtime(drop_home, tmp_path, monkeypatch):
+    monkeypatch.setattr(thumbs, "find_browser", lambda: None)
+    src = _img(tmp_path)
+    page = _page("f", src)
+    thumbs.render(page, "http://127.0.0.1:0")
+    assert thumbs.is_fresh(page) is True
+    # Source edited after the thumb → stale.
+    future = time.time() + 10
+    os.utime(src, (future, future))
+    assert thumbs.is_fresh(page) is False
+
+
+def test_thumb_path_under_drop_home(drop_home):
+    assert thumbs.thumb_path("abc").parent == drop_home / "thumbs"

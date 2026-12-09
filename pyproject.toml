@@ -10,6 +10,7 @@ dependencies = [
     "waitress>=3.0",
     "pyotp>=2.9",
     "segno>=1.6",
+    "pymupdf>=1.24",
 ]
 
 [project.optional-dependencies]
