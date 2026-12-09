@@ -1117,6 +1117,38 @@ def _otp_form(error_msg: str = "") -> str:
                       error_msg=error_msg)
 
 
+def _abort_if_tunnel_hidden(page) -> None:
+    """A tailnet-only page (no password, not public) is confined to the tailnet:
+    a request over the public tunnel gets a plain 404 — we don't even reveal the
+    page exists."""
+    if _request_is_external() and _is_tailnet_only(page):
+        abort(404)
+
+
+def _gate_page(page, page_id: str):
+    """The one read-access gate for serving a page (serve_page + download_page).
+    Returns a Response to send back (404 raised, or the login form) when access
+    is refused, or None when the request may proceed.
+
+    The page password guards the PUBLIC tunnel only — on the trusted tailnet
+    (no CF-* headers) the page opens without it (tailnet membership is the
+    owner's authorization). Over the tunnel it opens with either the page's own
+    password cookie OR the master-TOTP owner cookie (a valid code = "I'm the
+    owner", opens any shared page)."""
+    _abort_if_tunnel_hidden(page)
+    if page.password_hash and _request_is_external():
+        if (request.cookies.get(f"drop_auth_{page_id}") != page.password_hash
+                and not otp.cookie_ok(request.cookies.get("drop_otp"))):
+            # 401, not 200: an unauthenticated GET must not look "healthy" to
+            # uptime monitors / CDNs, and the login form must never be cached in
+            # place of the real content. No WWW-Authenticate header (the gate is
+            # cookie-based, not HTTP Basic).
+            resp = make_response(_login_form(with_otp=otp.is_enabled()), 401)
+            resp.headers["Cache-Control"] = "no-store"
+            return resp
+    return None
+
+
 @app.route("/p/<page_id>/", defaults={"filepath": ""})
 @app.route("/p/<page_id>/<path:filepath>")
 def serve_page(page_id: str, filepath: str):
@@ -1124,37 +1156,17 @@ def serve_page(page_id: str, filepath: str):
     if page is None or page.type != "static":
         abort(404)
 
-    # Tailnet-only invariant: a no-password, non-public page is confined to the
-    # tailnet. A request arriving over the public tunnel gets a plain 404 — we
-    # don't even reveal the page exists.
-    if _request_is_external() and _is_tailnet_only(page):
-        abort(404)
+    # Read-access gate (tailnet-only 404 + password/OTP login over the tunnel),
+    # shared with download_page.
+    gate = _gate_page(page, page_id)
+    if gate is not None:
+        return gate
 
     # Slug in URL: /p/<id>/<name>/file → strip the leading <name>/
     if page.name and filepath.startswith(page.name + "/"):
         filepath = filepath[len(page.name) + 1:]
     elif page.name and filepath == page.name:
         filepath = ""
-
-    # Auth check — the page password guards the PUBLIC tunnel only. On the
-    # trusted tailnet (no CF-* headers) the page opens without it: tailnet
-    # membership is already the owner's authorization, and a tailnet-only page
-    # has no password at all, so a shared-out page shouldn't suddenly gate the
-    # owner's own tailnet. The password exists to protect the page once its
-    # link reaches the public internet.
-    cookie_name = f"drop_auth_{page_id}"
-    if page.password_hash and _request_is_external():
-        # Either the page's own password cookie, or the master-TOTP owner cookie
-        # (a valid code = "I'm the owner", opens any shared page).
-        if (request.cookies.get(cookie_name) != page.password_hash
-                and not otp.cookie_ok(request.cookies.get("drop_otp"))):
-            # 401, not 200: an unauthenticated GET must not look "healthy" to
-            # uptime monitors / CDNs, and the password form must never be
-            # cached in place of the real content. No WWW-Authenticate header
-            # (the gate is cookie-based, not HTTP Basic).
-            resp = make_response(_login_form(with_otp=otp.is_enabled()), 401)
-            resp.headers["Cache-Control"] = "no-store"
-            return resp
 
     # Resolve content
     if page.source.is_dir():
@@ -1241,16 +1253,10 @@ def download_page(page_id: str):
     page = storage.get_page(page_id)
     if page is None or page.type != "static":
         abort(404)
-    if _request_is_external() and _is_tailnet_only(page):
-        abort(404)
-    # Password guards the public tunnel only; served freely on the tailnet
-    # (same stance as serve_page).
-    if page.password_hash and _request_is_external():
-        if (request.cookies.get(f"drop_auth_{page_id}") != page.password_hash
-                and not otp.cookie_ok(request.cookies.get("drop_otp"))):
-            resp = make_response(_login_form(with_otp=otp.is_enabled()), 401)
-            resp.headers["Cache-Control"] = "no-store"
-            return resp
+    # Same read-access gate as serve_page.
+    gate = _gate_page(page, page_id)
+    if gate is not None:
+        return gate
     src = page.source
     if src.is_dir():
         # send_file handles RFC 5987 encoding + quoting of a non-ascii / quote-bearing
@@ -1270,10 +1276,9 @@ def auth_page(page_id: str, filepath: str):
     if page is None or page.type != "static":
         abort(404)
 
-    # Same tailnet-only gate as the GET path (a tailnet-only page has no
-    # password form, but never accept a login attempt for it over the tunnel).
-    if _request_is_external() and _is_tailnet_only(page):
-        abort(404)
+    # Same tailnet-only gate as the GET path (never accept a login attempt for a
+    # tailnet-only page over the tunnel).
+    _abort_if_tunnel_hidden(page)
 
     if not _rate_ok(_client_ip(), page_id):
         return make_response(_login_form("Too many tries. Wait a minute and try again.",
