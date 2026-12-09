@@ -588,6 +588,30 @@ def test_gallery_falls_back_to_iframe_when_no_thumb(client, drop_home, tmp_path,
     assert "<iframe" in body and "/_thumb/galhtml" not in body
 
 
+def test_gallery_img_falls_back_to_iframe_on_render_failure(client, drop_home, tmp_path):
+    # A thumbable card's <img> must carry a fallback to the live iframe so a
+    # later render failure (404 on /_thumb) shows the iframe, not a broken image.
+    img = tmp_path / "p.png"
+    _write_png(img)
+    storage.add_page(storage.Page(page_id="galfb", source=img, type="static", is_public=True))
+    (Path(drop_home) / "gallery.on").write_text("on\n")
+    body = client.get("/?view=preview").get_data(as_text=True)
+    assert "/_thumb/galfb" in body
+    assert "onerror=" in body
+    assert "data-fallback=" in body and "iframe" in body.lower()
+
+
+def test_thumb_served_when_requested_by_name(client, drop_home, tmp_path):
+    # /_thumb must key the cached file off the resolved page id, not the raw URL
+    # token — a request by page name still finds the thumb it rendered.
+    img = tmp_path / "p.png"
+    _write_png(img)
+    storage.add_page(storage.Page(page_id="thumbid", source=img, type="static",
+                                  name="prettyname", is_public=True))
+    r = client.get("/_thumb/prettyname")
+    assert r.status_code == 200 and r.data[:8] == _PNG_MAGIC
+
+
 # ---- Gallery (drop gallery on) ----
 
 def _enable_gallery(drop_home):

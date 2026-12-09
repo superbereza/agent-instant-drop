@@ -90,3 +90,20 @@ def test_is_fresh_tracks_source_mtime(drop_home, tmp_path, monkeypatch):
 
 def test_thumb_path_under_drop_home(drop_home):
     assert thumbs.thumb_path("abc").parent == drop_home / "thumbs"
+
+
+def test_find_browser_rechecks_after_install(tmp_path, monkeypatch):
+    # A negative lookup must NOT be cached: a long-lived server that started
+    # before drop-install-browser must pick the browser up without a restart.
+    import pathlib
+    thumbs._browser_cache.clear()
+    monkeypatch.setattr(thumbs.Path, "home", staticmethod(lambda: tmp_path))
+    monkeypatch.setattr(thumbs.shutil, "which", lambda name: None)
+    monkeypatch.delenv("DROP_CHROMIUM", raising=False)
+    assert thumbs.find_browser() is None
+    fake = tmp_path / "chrome"
+    fake.write_text("#!/bin/sh\n")
+    fake.chmod(0o755)
+    monkeypatch.setenv("DROP_CHROMIUM", str(fake))
+    assert thumbs.find_browser() == str(fake)
+    thumbs._browser_cache.clear()

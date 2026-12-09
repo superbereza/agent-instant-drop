@@ -275,13 +275,17 @@ def _render_gallery(pages, view: str, sort: str = "desc") -> str:
             url = _page_url(pid, page)
             desc = f'<div class="desc">{html.escape(page.description)}</div>' if page.description else ""
             trigger = _card_ctls(pid, page.type == "static")
+            iframe = (f'<iframe src="{html.escape(url)}" loading="lazy" '
+                      'sandbox="allow-scripts allow-same-origin" scrolling="no" tabindex="-1"></iframe>')
             if thumbs.can_thumb(page):
-                # Static image preview; falls back below only when unthumbable.
+                # Static thumbnail; if the render later fails (404 on /_thumb)
+                # onerror swaps in the live iframe so no broken image shows.
                 media = (f'<img class="thumb-img" src="/_thumb/{html.escape(pid)}" '
-                         f'loading="lazy" alt="{html.escape(label)}">')
+                         f'loading="lazy" alt="{html.escape(label)}" '
+                         f'data-fallback="{html.escape(iframe, quote=True)}" '
+                         'onerror="this.outerHTML=this.dataset.fallback">')
             else:
-                media = (f'<iframe src="{html.escape(url)}" loading="lazy" '
-                         'sandbox="allow-scripts allow-same-origin" scrolling="no" tabindex="-1"></iframe>')
+                media = iframe
             cards.append(
                 '<div class="card">'
                 '<div class="head" style="display:flex;align-items:flex-start;'
@@ -818,7 +822,7 @@ def thumb(page_id: str):
     if not thumbs.is_fresh(page):
         if thumbs.render(page, f"http://127.0.0.1:{_server_port()}") is None:
             abort(404)
-    t = thumbs.thumb_path(page_id)
+    t = thumbs.thumb_path(page.page_id)  # resolved id, not the raw URL token
     if not t.exists():
         abort(404)
     resp = send_file(str(t), mimetype="image/png")

@@ -59,7 +59,11 @@ def find_browser() -> str | None:
                                    "chrome-headless-shell")]
             if hits:
                 found = str(hits[-1])
-    _browser_cache.append(found)
+    if found:
+        # Cache positive hits only: a negative result must be re-checked so a
+        # browser installed after the server started is picked up without a
+        # restart (a stale cached None would hide HTML thumbnails forever).
+        _browser_cache.append(found)
     return found
 
 
