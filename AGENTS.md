@@ -35,14 +35,16 @@ drop tunnel release                     # tear it all down (service + DNS CNAME 
 # needs ~/.cloudflared/cert.pem once (cloudflared tunnel login). drop tunnel url <URL> pins by hand.
 drop gallery on                         # dashboard becomes a preview grid of all links (list/preview toggle)
 drop index-path --random                # move the dashboard off / to a secret path (/ → 404)
-# Share menu (on the page bar + gallery cards + list rows): copy links, publish
-# externally with/without a password, show & copy the password, close sharing,
-# delete — tailnet-only, no CLI needed. Drives /_share/<id>.
+# Share menu (page pill's Share button, and the gallery card/list ⋯ overflow):
+# copy links, publish externally with/without a password, show & copy the
+# password, close sharing — tailnet-only, no CLI needed. Drives /_share/<id>.
+# On a dashboard card/row, Delete is its own trash icon (two-click confirm);
+# Download lives in the ⋯ menu. On a served page the pills give back + ↓ + Share.
 # Markdown: a .md/.markdown page renders as a themed HTML page automatically
 # (no HTML rewrite); Download still gives the raw .md.
-# PDF: a .pdf page opens in the browser's native PDF viewer (fast, streamed via
-# Range requests; the viewer has its own download/print). Download it from the
-# dashboard ↓ / Share menu or /_download/<id> too.
+# PDF/image/other: wrapped in a thin HTML shell with the pills (PDF → native
+# viewer in an <iframe> via ?raw=1, Range-preserved, fast). Download (↓ pill /
+# card ⋯ / /_download/<id>) serves the real file. Over the tunnel: streamed as-is.
 # Download icon (↓, next to Share): file → downloads the file, folder → a .zip,
 # apps none; tailnet-only /_download/<id>. Dashboard sorts by date (Newest/Oldest,
 # ?sort=). Dashboard + injected bar follow the browser/OS dark theme; the bar also

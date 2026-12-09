@@ -130,10 +130,14 @@ your tailnet); `--clear` returns to free tailnet enumeration.
   additionally **adapts to the host page's own background**, picking a contrasting
   (black/white) ink; it falls back to the browser theme when the page has no solid
   background. Nothing to configure.
-- **Back bar** — every served **HTML** page gets a small `← drop` bar linking back to
-  the dashboard. This is **per-page and ON by default**; turn it off for a page with
+- **Floating pills** — every served page gets two floating oval pills: a `← drop`
+  pill (back to the dashboard) top-left, and a bubble with Download (↓) + Share
+  top-right. This is **per-page and ON by default**; turn it off for a page with
   `drop add … --no-back-bar` or `drop update <id> --no-back-bar` (and back on with
-  `--back-bar`). It's injected into HTML only; other file types stream untouched.
+  `--back-bar`). HTML pages get the pills injected directly; **PDFs, images and
+  other files are wrapped in a thin HTML view shell** (the file loads inside via
+  `?raw=1`, Range-preserved, native PDF viewer) so the pills appear on every page
+  type — `/_download/<id>` and the ↓ pill still serve the real file.
   **Never injected over the public tunnel** — a page you share out stays clean (the
   dashboard is 404 externally, so the bar would be a dead link that hints the private
   dashboard exists).
