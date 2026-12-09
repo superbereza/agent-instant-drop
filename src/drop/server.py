@@ -964,18 +964,13 @@ __ERR__
   <form method="post">
    <label class="sr-only" for="pw">Password</label>
    <input id="pw" type="password" name="password" placeholder="Password" autocomplete="current-password" autofocus>
+__OTP_FIELD__
    <button type="submit">View</button>
   </form>
   <p class="foot">Shared with <b>drop</b></p>
  </main>
 </body></html>
 """
-
-
-def _login_form(error_msg: str = "") -> str:
-    err = (f'<p class="err" role="alert">{html.escape(error_msg)}</p>'
-           if error_msg else "")
-    return _LOGIN_FORM.replace("__ERR__", err).replace("__KEY_SVG__", _KEY_SVG)
 
 
 # The dashboard's external gate: a 6-digit authenticator code (master TOTP).
@@ -992,6 +987,7 @@ _OTP_FORM = _LOGIN_FORM.replace(
 ).replace(
     '''   <label class="sr-only" for="pw">Password</label>
    <input id="pw" type="password" name="password" placeholder="Password" autocomplete="current-password" autofocus>
+__OTP_FIELD__
    <button type="submit">View</button>''',
     '''   <label class="sr-only" for="code">Authenticator code</label>
    <input id="code" type="text" name="code" placeholder="000000" inputmode="numeric"
@@ -1004,6 +1000,30 @@ def _otp_form(error_msg: str = "") -> str:
     err = (f'<p class="err" role="alert">{html.escape(error_msg)}</p>'
            if error_msg else "")
     return _OTP_FORM.replace("__ERR__", err).replace("__KEY_SVG__", _KEY_SVG)
+
+
+# The extra "or a code" field injected into the page login form when the master
+# TOTP is enrolled (owner-bypass). type=text so the password-input styling in
+# _LOGIN_FORM's CSS does not apply — a thin inline style keeps it on-brand.
+_OTP_FIELD_HTML = (
+    '   <div style="margin:4px 0 2px;font-size:11.5px;letter-spacing:.04em;'
+    'text-transform:uppercase;color:color-mix(in srgb, CanvasText 42%, transparent)">or a code</div>\n'
+    '   <label class="sr-only" for="code">Authenticator code</label>\n'
+    '   <input id="code" type="text" name="code" placeholder="000000" inputmode="numeric"\n'
+    '          autocomplete="one-time-code" pattern="[0-9 ]*" maxlength="9"\n'
+    '          style="width:100%;font:inherit;font-size:1rem;text-align:center;padding:12px 14px;'
+    'color:CanvasText;background:color-mix(in srgb, CanvasText 5%, transparent);'
+    'border:0.5px solid color-mix(in srgb, CanvasText 20%, transparent);border-radius:10px;outline:none">'
+)
+
+
+def _login_form(error_msg: str = "", *, with_otp: bool = False) -> str:
+    err = (f'<p class="err" role="alert">{html.escape(error_msg)}</p>'
+           if error_msg else "")
+    otp_field = _OTP_FIELD_HTML if with_otp else ""
+    return (_LOGIN_FORM.replace("__ERR__", err)
+            .replace("__KEY_SVG__", _KEY_SVG)
+            .replace("__OTP_FIELD__", otp_field))
 
 
 @app.route("/p/<page_id>/", defaults={"filepath": ""})
@@ -1033,13 +1053,15 @@ def serve_page(page_id: str, filepath: str):
     # link reaches the public internet.
     cookie_name = f"drop_auth_{page_id}"
     if page.password_hash and _request_is_external():
-        cookie = request.cookies.get(cookie_name)
-        if cookie != page.password_hash:
+        # Either the page's own password cookie, or the master-TOTP owner cookie
+        # (a valid code = "I'm the owner", opens any shared page).
+        if (request.cookies.get(cookie_name) != page.password_hash
+                and not otp.cookie_ok(request.cookies.get("drop_otp"))):
             # 401, not 200: an unauthenticated GET must not look "healthy" to
             # uptime monitors / CDNs, and the password form must never be
             # cached in place of the real content. No WWW-Authenticate header
             # (the gate is cookie-based, not HTTP Basic).
-            resp = make_response(_login_form(), 401)
+            resp = make_response(_login_form(with_otp=otp.is_enabled()), 401)
             resp.headers["Cache-Control"] = "no-store"
             return resp
 
@@ -1133,8 +1155,9 @@ def download_page(page_id: str):
     # Password guards the public tunnel only; served freely on the tailnet
     # (same stance as serve_page).
     if page.password_hash and _request_is_external():
-        if request.cookies.get(f"drop_auth_{page_id}") != page.password_hash:
-            resp = make_response(_login_form(), 401)
+        if (request.cookies.get(f"drop_auth_{page_id}") != page.password_hash
+                and not otp.cookie_ok(request.cookies.get("drop_otp"))):
+            resp = make_response(_login_form(with_otp=otp.is_enabled()), 401)
             resp.headers["Cache-Control"] = "no-store"
             return resp
     src = page.source
@@ -1162,24 +1185,32 @@ def auth_page(page_id: str, filepath: str):
         abort(404)
 
     if not _rate_ok(_client_ip(), page_id):
-        return make_response(_login_form("Too many tries. Wait a minute and try again."), 429)
+        return make_response(_login_form("Too many tries. Wait a minute and try again.",
+                                         with_otp=otp.is_enabled()), 429)
 
     password = request.form.get("password", "")
-    if not verify_password(password, page.password_hash):
-        return make_response(_login_form("That password didn't work. Try again."), 401)
+    if verify_password(password, page.password_hash):
+        # Success — set the page cookie and redirect to GET.
+        resp = make_response("", 303)
+        resp.headers["Location"] = request.path
+        resp.set_cookie(f"drop_auth_{page_id}", page.password_hash,
+                        max_age=15 * 60, httponly=True, samesite="Lax")
+        return resp
 
-    # Success — set cookie and redirect to GET
-    resp = make_response("", 303)
-    resp.headers["Location"] = request.path
-    cookie_name = f"drop_auth_{page_id}"
-    resp.set_cookie(
-        cookie_name,
-        page.password_hash,
-        max_age=15 * 60,  # 15 minutes
-        httponly=True,
-        samesite="Lax",
-    )
-    return resp
+    # Owner-bypass: when the master TOTP is enrolled, a valid code (from the
+    # "or a code" field, or typed into the password box) opens the page and
+    # sets the 7-day owner cookie — the same cookie used everywhere.
+    if otp.is_enabled():
+        code = request.form.get("code", "") or password
+        if otp.verify(code):
+            resp = make_response("", 303)
+            resp.headers["Location"] = request.path
+            resp.set_cookie("drop_otp", otp.cookie_token(otp.read_secret()),
+                            max_age=7 * 24 * 3600, httponly=True, samesite="Lax")
+            return resp
+
+    return make_response(_login_form("That password didn't work. Try again.",
+                                     with_otp=otp.is_enabled()), 401)
 
 
 # ---- Entry point used by lifecycle/server.py ----

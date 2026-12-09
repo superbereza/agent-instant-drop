@@ -397,6 +397,70 @@ def test_otp_login_rate_limited(client, drop_home):
     assert client.post("/", data={"code": "000000"}, headers=_TUNNEL_HDR).status_code == 429
 
 
+# ---- Shared-page owner-bypass via master TOTP ----
+
+
+def test_external_page_opens_with_otp_cookie(client, drop_home, tmp_path):
+    s = otp.enable()
+    _mk_static(drop_home, tmp_path, "pgotp", password_hash=auth.hash_password("secret-pw"))
+    client.set_cookie("drop_otp", otp.cookie_token(s))
+    assert client.get("/p/pgotp/", headers=_TUNNEL_HDR).status_code == 200
+
+
+def test_external_download_opens_with_otp_cookie(client, drop_home, tmp_path):
+    s = otp.enable()
+    _mk_static(drop_home, tmp_path, "pgdl", password_hash=auth.hash_password("secret-pw"))
+    client.set_cookie("drop_otp", otp.cookie_token(s))
+    assert client.get("/_download/pgdl", headers=_TUNNEL_HDR).status_code == 200
+
+
+def test_external_page_login_accepts_totp(client, drop_home, tmp_path):
+    server._ip_limiter._attempts.clear()
+    server._global_limiter._attempts.clear()
+    s = otp.enable()
+    _mk_static(drop_home, tmp_path, "pgtotp", password_hash=auth.hash_password("secret-pw"))
+    r = client.post("/p/pgtotp/", data={"code": pyotp.TOTP(s).now()}, headers=_TUNNEL_HDR)
+    assert r.status_code == 303
+    assert "drop_otp" in r.headers.get("Set-Cookie", "")
+
+
+def test_page_login_form_shows_otp_when_enabled(client, drop_home, tmp_path):
+    otp.enable()
+    _mk_static(drop_home, tmp_path, "pgf1", password_hash=auth.hash_password("secret-pw"))
+    assert 'name="code"' in client.get("/p/pgf1/", headers=_TUNNEL_HDR).get_data(as_text=True)
+
+
+def test_page_login_form_hides_otp_when_disabled(client, drop_home, tmp_path):
+    _mk_static(drop_home, tmp_path, "pgf2", password_hash=auth.hash_password("secret-pw"))
+    assert 'name="code"' not in client.get("/p/pgf2/", headers=_TUNNEL_HDR).get_data(as_text=True)
+
+
+def test_page_cookie_ignored_when_otp_disabled(client, drop_home, tmp_path):
+    s = otp.enable()
+    tok = otp.cookie_token(s)
+    _mk_static(drop_home, tmp_path, "pgf3", password_hash=auth.hash_password("secret-pw"))
+    otp.disable()
+    client.set_cookie("drop_otp", tok)
+    assert client.get("/p/pgf3/", headers=_TUNNEL_HDR).status_code == 401
+
+
+def test_tailnet_only_page_still_404_with_otp(client, drop_home, tmp_path):
+    s = otp.enable()
+    _mk_static(drop_home, tmp_path, "privotp")  # state A: no password, not public
+    client.set_cookie("drop_otp", otp.cookie_token(s))
+    assert client.get("/p/privotp/", headers=_TUNNEL_HDR).status_code == 404
+
+
+def test_page_still_opens_with_its_own_password(client, drop_home, tmp_path):
+    server._ip_limiter._attempts.clear()
+    server._global_limiter._attempts.clear()
+    otp.enable()
+    _mk_static(drop_home, tmp_path, "pgpw", password_hash=auth.hash_password("secret-pw"))
+    r = client.post("/p/pgpw/", data={"password": "secret-pw"}, headers=_TUNNEL_HDR)
+    assert r.status_code == 303
+    assert "drop_auth_pgpw" in r.headers.get("Set-Cookie", "")
+
+
 # ---- Gallery (drop gallery on) ----
 
 def _enable_gallery(drop_home):
