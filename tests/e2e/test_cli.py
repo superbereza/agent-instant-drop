@@ -362,3 +362,22 @@ def test_logs_reads_existing_log(drop_home, tmp_path):
 
     p = _drop("logs", "logshas", drop_home=drop_home)
     assert "hello from log" in p.stdout
+
+
+# index-otp — master TOTP enrollment
+
+
+@pytest.mark.e2e
+def test_index_otp_on_prints_uri_and_status(drop_home):
+    out = _drop("index-otp", "--on", drop_home=drop_home).stdout
+    assert "otpauth://totp/" in out
+    status = _drop("index-otp", drop_home=drop_home).stdout
+    assert "on" in status.lower()
+    assert "otpauth://totp/" in status
+
+
+@pytest.mark.e2e
+def test_index_otp_off(drop_home):
+    _drop("index-otp", "--on", drop_home=drop_home)
+    _drop("index-otp", "--off", drop_home=drop_home)
+    assert "off" in _drop("index-otp", drop_home=drop_home).stdout.lower()
