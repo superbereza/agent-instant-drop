@@ -8,7 +8,9 @@ from pathlib import Path
 
 import pytest
 
-from drop import storage, server, auth, config
+import pyotp
+
+from drop import storage, server, auth, config, otp
 
 
 @pytest.fixture
@@ -336,6 +338,63 @@ def test_tunnel_cannot_login_to_tailnet_only_page(client, drop_home, tmp_path):
     _mk_static(drop_home, tmp_path, "tnpost")
     r = client.post("/p/tnpost/", data={"password": "x"}, headers=_TUNNEL_HDR)
     assert r.status_code == 404
+
+
+# ---- External dashboard behind master TOTP ----
+
+
+def test_external_dashboard_404_when_otp_disabled(client, drop_home):
+    # Unchanged default: the dashboard is tailnet-only over the tunnel.
+    assert client.get("/", headers=_TUNNEL_HDR).status_code == 404
+
+
+def test_external_dashboard_shows_code_form_when_enabled(client, drop_home):
+    otp.enable()
+    r = client.get("/", headers=_TUNNEL_HDR)
+    assert r.status_code == 401
+    assert 'name="code"' in r.get_data(as_text=True)
+
+
+def test_external_dashboard_opens_with_valid_code(client, drop_home):
+    server._ip_limiter._attempts.clear()
+    server._global_limiter._attempts.clear()
+    s = otp.enable()
+    r = client.post("/", data={"code": pyotp.TOTP(s).now()}, headers=_TUNNEL_HDR)
+    assert r.status_code == 303
+    assert "drop_otp" in r.headers.get("Set-Cookie", "")
+
+
+def test_external_dashboard_rejects_bad_code(client, drop_home):
+    server._ip_limiter._attempts.clear()
+    server._global_limiter._attempts.clear()
+    otp.enable()
+    r = client.post("/", data={"code": "000000"}, headers=_TUNNEL_HDR)
+    assert r.status_code == 401
+    assert 'name="code"' in r.get_data(as_text=True)
+
+
+def test_external_dashboard_opens_with_valid_cookie(client, drop_home):
+    s = otp.enable()
+    client.set_cookie("drop_otp", otp.cookie_token(s))
+    r = client.get("/", headers=_TUNNEL_HDR)
+    assert r.status_code == 200
+
+
+def test_external_dashboard_404_when_disabled_even_with_cookie(client, drop_home):
+    s = otp.enable()
+    tok = otp.cookie_token(s)
+    otp.disable()
+    client.set_cookie("drop_otp", tok)
+    assert client.get("/", headers=_TUNNEL_HDR).status_code == 404
+
+
+def test_otp_login_rate_limited(client, drop_home):
+    server._ip_limiter._attempts.clear()
+    server._global_limiter._attempts.clear()
+    otp.enable()
+    for _ in range(5):
+        client.post("/", data={"code": "000000"}, headers=_TUNNEL_HDR)
+    assert client.post("/", data={"code": "000000"}, headers=_TUNNEL_HDR).status_code == 429
 
 
 # ---- Gallery (drop gallery on) ----

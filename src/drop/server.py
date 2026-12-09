@@ -21,7 +21,7 @@ from pathlib import Path
 import markdown
 from flask import Flask, Response, abort, make_response, request, send_file
 
-from . import config, storage
+from . import config, storage, otp
 from .auth import RateLimiter, verify_password, hash_password, generate_password
 from .manifest import iter_published, load_manifest, safe_path
 
@@ -652,7 +652,32 @@ def _dashboard_response():
         with no password the dashboard enumerates freely (your own tailnet).
     """
     if _request_is_external():
-        abort(404)
+        # Over the public tunnel the dashboard is reachable ONLY when the master
+        # TOTP is enrolled, and then only behind a code (7-day owner cookie).
+        # No OTP → the historical hard 404. Management (/_share) and /_download
+        # stay tailnet-only regardless (their own _request_is_external gate), so
+        # the external dashboard is strictly read/preview.
+        if not otp.is_enabled():
+            abort(404)
+        if request.method == "POST":
+            if not _rate_ok(_client_ip(), "__otp__"):
+                return make_response(_otp_form("Too many tries. Wait a minute and try again."), 429)
+            if not otp.verify(request.form.get("code", "")):
+                resp = make_response(_otp_form("That code didn't work. Try again."), 401)
+                resp.headers["Cache-Control"] = "no-store"
+                return resp
+            resp = make_response("", 303)
+            resp.headers["Location"] = request.path
+            resp.set_cookie("drop_otp", otp.cookie_token(otp.read_secret()),
+                            max_age=7 * 24 * 3600, httponly=True, samesite="Lax")
+            return resp
+        if not otp.cookie_ok(request.cookies.get("drop_otp")):
+            resp = make_response(_otp_form(), 401)
+            resp.headers["Cache-Control"] = "no-store"
+            return resp
+        # Authed owner over the tunnel: render the dashboard body. (Management
+        # and /_download remain tailnet-only via their own external gates.)
+        return _dashboard_ok()
 
     index_hash = _read_index_hash()
 
@@ -676,6 +701,13 @@ def _dashboard_response():
         resp.headers["Cache-Control"] = "no-store"
         return resp
 
+    return _dashboard_ok()
+
+
+def _dashboard_ok():
+    """Render the dashboard listing/gallery as a 200. Shared by the tailnet path
+    and the OTP-authed external path. The Share asset wires each page's Share
+    trigger; over the tunnel its management calls still fail closed."""
     sort = "asc" if request.args.get("sort") == "asc" else "desc"
     pages = _sorted_pages(storage.list_pages(), sort)
     if _gallery_enabled():
@@ -684,8 +716,6 @@ def _dashboard_response():
         body = _INDEX_TEMPLATE.format(
             controls=_sort_control(sort, None),
             listing=_list_items(pages) if pages else "<p>No pages published.</p>")
-    # The dashboard is tailnet-only (404 over the tunnel), so the Share asset is
-    # safe to include here; it wires every per-page Share trigger on this page.
     body = body + _SHARE_ASSET
     resp = make_response(body, 200)
     resp.headers["Cache-Control"] = "no-store"
@@ -946,6 +976,34 @@ def _login_form(error_msg: str = "") -> str:
     err = (f'<p class="err" role="alert">{html.escape(error_msg)}</p>'
            if error_msg else "")
     return _LOGIN_FORM.replace("__ERR__", err).replace("__KEY_SVG__", _KEY_SVG)
+
+
+# The dashboard's external gate: a 6-digit authenticator code (master TOTP).
+# Reuses _LOGIN_FORM's stylesheet; the field is numeric (name="code").
+_OTP_FORM = _LOGIN_FORM.replace(
+    "input[type=password]", "input[type=text]"
+).replace(
+    "<title>drop — password</title>", "<title>drop — code</title>"
+).replace(
+    "<h1>Password required</h1>", "<h1>Enter your code</h1>"
+).replace(
+    '<p class="sub">This drop is password-protected.</p>',
+    '<p class="sub">Open your authenticator and enter the 6-digit code.</p>'
+).replace(
+    '''   <label class="sr-only" for="pw">Password</label>
+   <input id="pw" type="password" name="password" placeholder="Password" autocomplete="current-password" autofocus>
+   <button type="submit">View</button>''',
+    '''   <label class="sr-only" for="code">Authenticator code</label>
+   <input id="code" type="text" name="code" placeholder="000000" inputmode="numeric"
+          autocomplete="one-time-code" pattern="[0-9 ]*" maxlength="9" autofocus>
+   <button type="submit">Continue</button>'''
+)
+
+
+def _otp_form(error_msg: str = "") -> str:
+    err = (f'<p class="err" role="alert">{html.escape(error_msg)}</p>'
+           if error_msg else "")
+    return _OTP_FORM.replace("__ERR__", err).replace("__KEY_SVG__", _KEY_SVG)
 
 
 @app.route("/p/<page_id>/", defaults={"filepath": ""})
