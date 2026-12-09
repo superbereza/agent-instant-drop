@@ -35,6 +35,12 @@ drop tunnel release                     # tear it all down (service + DNS CNAME 
 # needs ~/.cloudflared/cert.pem once (cloudflared tunnel login). drop tunnel url <URL> pins by hand.
 drop gallery on                         # dashboard becomes a preview grid of all links (list/preview toggle)
 drop index-path --random                # move the dashboard off / to a secret path (/ → 404)
+drop index-otp --on                     # enrol a master TOTP: show QR + otpauth:// (1Password/Google Auth)
+# → dashboard becomes reachable over the tunnel behind a 6-digit code, and a
+#   valid code opens ANY shared page (owner-bypass). `--off` disables; no flag
+#   prints state. Also toggle it from the tailnet dashboard's "External access
+#   (OTP)" control. Code login sets a 7-day cookie. OTP off ⇒ dashboard stays
+#   tailnet-only (404 over the tunnel). Management + download stay tailnet-only.
 # Share menu (page pill's Share button, and the gallery card/list ⋯ overflow):
 # copy links, publish externally with/without a password, show & copy the
 # password, close sharing — tailnet-only, no CLI needed. Drives /_share/<id>.
