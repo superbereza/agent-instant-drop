@@ -21,7 +21,7 @@ from pathlib import Path
 import markdown
 from flask import Flask, Response, abort, make_response, request, send_file
 
-from . import config, storage, otp
+from . import config, storage, otp, thumbs
 from .auth import RateLimiter, verify_password, hash_password, generate_password
 from .manifest import iter_published, load_manifest, safe_path
 from .assets import (
@@ -275,14 +275,20 @@ def _render_gallery(pages, view: str, sort: str = "desc") -> str:
             url = _page_url(pid, page)
             desc = f'<div class="desc">{html.escape(page.description)}</div>' if page.description else ""
             trigger = _card_ctls(pid, page.type == "static")
+            if thumbs.can_thumb(page):
+                # Static image preview; falls back below only when unthumbable.
+                media = (f'<img class="thumb-img" src="/_thumb/{html.escape(pid)}" '
+                         f'loading="lazy" alt="{html.escape(label)}">')
+            else:
+                media = (f'<iframe src="{html.escape(url)}" loading="lazy" '
+                         'sandbox="allow-scripts allow-same-origin" scrolling="no" tabindex="-1"></iframe>')
             cards.append(
                 '<div class="card">'
                 '<div class="head" style="display:flex;align-items:flex-start;'
                 'justify-content:space-between;gap:.6em">'
                 f'<div><div class="name"><a href="{html.escape(url)}">'
                 f'{html.escape(label)}</a></div>{desc}</div>{trigger}</div>'
-                f'<div class="thumb"><iframe src="{html.escape(url)}" loading="lazy" '
-                'sandbox="allow-scripts allow-same-origin" scrolling="no" tabindex="-1"></iframe>'
+                f'<div class="thumb">{media}'
                 f'<a class="open" href="{html.escape(url)}" aria-label="{html.escape(label)}"></a></div>'
                 "</div>"
             )
@@ -795,6 +801,30 @@ def download_page(page_id: str):
     if not src.is_file():
         abort(404)
     return send_file(str(src), as_attachment=True, download_name=src.name)
+
+
+@app.route("/_thumb/<page_id>")
+def thumb(page_id: str):
+    """A cached PNG preview of a page for the gallery. Dashboard-equivalent gate:
+    a tailnet-only page's thumb must never reach an unauthed tunnel request, so
+    over the tunnel only the OTP owner is served. Renders on demand (image/PDF
+    via PyMuPDF; HTML via the optional browser), caches, and 404s when a thumb
+    can't be produced (the gallery then shows the live iframe)."""
+    if _request_is_external() and not otp.cookie_ok(request.cookies.get("drop_otp")):
+        abort(404)
+    page = storage.get_page(page_id)
+    if page is None or not thumbs.can_thumb(page):
+        abort(404)
+    if not thumbs.is_fresh(page):
+        if thumbs.render(page, f"http://127.0.0.1:{_server_port()}") is None:
+            abort(404)
+    t = thumbs.thumb_path(page_id)
+    if not t.exists():
+        abort(404)
+    resp = send_file(str(t), mimetype="image/png")
+    resp.headers["Cache-Control"] = "max-age=60"
+    resp.set_etag(str(int(t.stat().st_mtime)))
+    return resp
 
 
 @app.route("/p/<page_id>/", methods=["POST"], defaults={"filepath": ""})

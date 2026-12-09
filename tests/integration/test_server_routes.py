@@ -530,6 +530,64 @@ def test_page_still_opens_with_its_own_password(client, drop_home, tmp_path):
     assert "drop_auth_pgpw" in r.headers.get("Set-Cookie", "")
 
 
+# ---- Gallery thumbnails (/_thumb + img-vs-iframe) ----
+
+_PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+
+
+def _write_png(path):
+    import pymupdf
+    pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 400, 300))
+    pix.clear_with(210)
+    pix.save(str(path))
+
+
+def test_thumb_served_for_image_page(client, drop_home, tmp_path):
+    img = tmp_path / "p.png"
+    _write_png(img)
+    storage.add_page(storage.Page(page_id="imgp", source=img, type="static", is_public=True))
+    r = client.get("/_thumb/imgp")
+    assert r.status_code == 200 and r.data[:8] == _PNG_MAGIC
+
+
+def test_thumb_404_over_tunnel(client, drop_home, tmp_path):
+    img = tmp_path / "p.png"
+    _write_png(img)
+    storage.add_page(storage.Page(page_id="imgt", source=img, type="static", is_public=True))
+    assert client.get("/_thumb/imgt", headers=_TUNNEL_HDR).status_code == 404
+
+
+def test_thumb_over_tunnel_ok_for_otp_owner(client, drop_home, tmp_path):
+    img = tmp_path / "p.png"
+    _write_png(img)
+    storage.add_page(storage.Page(page_id="imgo", source=img, type="static", is_public=True))
+    s = otp.enable()
+    client.set_cookie("drop_otp", otp.cookie_token(s))
+    assert client.get("/_thumb/imgo", headers=_TUNNEL_HDR).status_code == 200
+
+
+def test_thumb_404_for_missing_page(client, drop_home):
+    assert client.get("/_thumb/nope").status_code == 404
+
+
+def test_gallery_uses_img_for_image_page(client, drop_home, tmp_path):
+    img = tmp_path / "p.png"
+    _write_png(img)
+    storage.add_page(storage.Page(page_id="galimg", source=img, type="static", is_public=True))
+    (Path(drop_home) / "gallery.on").write_text("on\n")
+    body = client.get("/?view=preview").get_data(as_text=True)
+    assert "/_thumb/galimg" in body and "<img" in body
+
+
+def test_gallery_falls_back_to_iframe_when_no_thumb(client, drop_home, tmp_path, monkeypatch):
+    from drop import thumbs
+    monkeypatch.setattr(thumbs, "find_browser", lambda: None)
+    _mk_static(drop_home, tmp_path, "galhtml", is_public=True)  # HTML page
+    (Path(drop_home) / "gallery.on").write_text("on\n")
+    body = client.get("/?view=preview").get_data(as_text=True)
+    assert "<iframe" in body and "/_thumb/galhtml" not in body
+
+
 # ---- Gallery (drop gallery on) ----
 
 def _enable_gallery(drop_home):
