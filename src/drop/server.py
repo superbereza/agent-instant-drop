@@ -367,16 +367,22 @@ _SHARE_ASSET = r'''<!--drop-share-asset-->
  /* --ds-ink / --ds-bg default to the browser theme (system colors); the init
     JS overrides them on <html> to the host page's sampled bg + a contrasting
     ink (#000/#fff) when the page has a solid background. */
- .ds-bar{position:fixed;top:0;left:0;right:0;z-index:2147483646;display:flex;
-   align-items:center;justify-content:space-between;gap:1em;padding:6px 12px;
+ /* Two floating oval pills (not a full-width plank): a '← drop' pill top-left
+    and a download+share bubble top-right. Each is fixed to its own corner. */
+ .ds-pill{position:fixed;top:12px;z-index:2147483646;display:inline-flex;
+   align-items:center;gap:2px;padding:5px 7px;border-radius:999px;
    font:13.5px/1.4 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;
-   background:color-mix(in srgb, var(--ds-bg,Canvas) 72%, transparent);
+   background:color-mix(in srgb, var(--ds-bg,Canvas) 80%, transparent);
    -webkit-backdrop-filter:saturate(180%) blur(14px);backdrop-filter:saturate(180%) blur(14px);
-   border-bottom:0.5px solid color-mix(in srgb, var(--ds-ink,CanvasText) 18%, transparent);color:var(--ds-ink,CanvasText)}
+   border:0.5px solid color-mix(in srgb, var(--ds-ink,CanvasText) 16%, transparent);
+   box-shadow:0 4px 16px rgba(0,0,0,.15);color:var(--ds-ink,CanvasText)}
+ .ds-pill-l{left:12px;padding:6px 14px}
+ .ds-pill-r{right:12px}
  @supports not (background: color-mix(in srgb, red 50%, transparent)){
-   .ds-bar{background:rgba(245,245,247,.9)}}
- .ds-bar a.ds-home{color:color-mix(in srgb, var(--ds-ink,CanvasText) 60%, transparent);text-decoration:none}
- .ds-bar a.ds-home:hover{color:var(--ds-ink,CanvasText)}
+   .ds-pill{background:rgba(245,245,247,.92)}}
+ .ds-pill a.ds-home{color:color-mix(in srgb, var(--ds-ink,CanvasText) 72%, transparent);
+   text-decoration:none;font-weight:500}
+ .ds-pill a.ds-home:hover{color:var(--ds-ink,CanvasText)}
  .ds-acts{display:inline-flex;align-items:center;gap:2px}
  .ds-share-trigger,.ds-download{display:inline-flex;align-items:center;justify-content:center;
    width:30px;height:30px;padding:0;border-radius:8px;cursor:pointer;background:transparent;
@@ -478,7 +484,7 @@ _SHARE_ASSET = r'''<!--drop-share-asset-->
   function post(action){
     fetch("/_share/"+encodeURIComponent(curId),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:action})})
      .then(function(r){if(r.status===503){toast("External sharing unavailable (no tunnel)");return null;}return r.json();})
-     .then(function(info){if(!info)return;if(info.deleted){var onBar=curTrigger&&curTrigger.closest(".ds-bar");close();if(onBar){var home=document.querySelector(".ds-home");location.href=home?home.getAttribute("href"):"/";}else{location.reload();}return;}confirmDel=false;if(pop){pop.innerHTML=render(info);if(curTrigger)place(curTrigger);}})
+     .then(function(info){if(!info)return;if(info.deleted){var onBar=curTrigger&&curTrigger.closest(".ds-float");close();if(onBar){var home=document.querySelector(".ds-home");location.href=home?home.getAttribute("href"):"/";}else{location.reload();}return;}confirmDel=false;if(pop){pop.innerHTML=render(info);if(curTrigger)place(curTrigger);}})
      .catch(function(){toast("Action failed");});
   }
   document.addEventListener("click",function(e){
@@ -508,12 +514,14 @@ def _bar(page_id: str, with_share: bool) -> str:
     """The fixed, unobtrusive top bar: '← drop' (to the dashboard) on the left,
     and — only when management is allowed — a Share trigger on the right (wired
     by _SHARE_ASSET)."""
-    acts = _acts(page_id, True) if with_share else ""   # serve_page is static-only
-    return (
-        '<div class="ds-bar">'
-        f'<a class="ds-home" href="{html.escape(_dashboard_url())}">← drop</a>'
-        f'{acts}</div>'
-    )
+    home = html.escape(_dashboard_url())
+    left = (f'<div class="ds-pill ds-pill-l">'
+            f'<a class="ds-home" href="{home}">← drop</a></div>')
+    # serve_page is static-only, so the right pill (download + share) appears
+    # whenever management is allowed.
+    right = (f'<div class="ds-pill ds-pill-r">{_acts(page_id, True)}</div>'
+             if with_share else "")
+    return f'<div class="ds-float">{left}{right}</div>'
 
 
 def _inject_back_bar(markup: str, page_id: str, with_share: bool) -> str:
