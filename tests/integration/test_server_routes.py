@@ -519,14 +519,21 @@ def test_back_bar_not_injected_over_tunnel(client, drop_home, tmp_path):
     assert "<p>content</p>" in body
 
 
-def test_back_bar_not_injected_into_non_html(client, drop_home, tmp_path):
+def test_non_html_streams_raw_externally_and_via_raw_query(client, drop_home, tmp_path):
+    # Non-HTML is wrapped in the pill shell on the tailnet (see test_view_shell),
+    # but the raw bytes never get a bar: over the public tunnel it streams as-is,
+    # and on the tailnet ?raw=1 streams as-is (what the shell's embed loads).
     src = tmp_path / "data.json"
     src.write_text('{"a":1}')
     storage.add_page(storage.Page(page_id="bbjson", source=src, type="static",
                                   name="d", is_public=True))
-    body = client.get("/p/bbjson/d/").data.decode()
-    assert "← drop" not in body
-    assert '{"a":1}' in body
+    ext = client.get("/p/bbjson/d/",
+                     headers={"CF-Connecting-IP": "203.0.113.1", "CF-Ray": "r-1"})
+    assert "← drop" not in ext.data.decode()
+    assert '{"a":1}' in ext.data.decode()
+    raw = client.get("/p/bbjson/d/?raw=1")
+    assert "← drop" not in raw.data.decode()
+    assert '{"a":1}' in raw.data.decode()
 
 
 # Share + Download icons (Task 3)

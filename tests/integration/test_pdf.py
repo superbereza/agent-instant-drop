@@ -1,10 +1,12 @@
 """Integration tests for PDF pages.
 
-A `.pdf` is served to the browser's native PDF viewer directly (inline,
-Range-capable, fast) rather than wrapped in an HTML shell — an embedded PDF
-loads slowly (whole-file) on many browsers, and the native viewer already
-offers its own download. The page stays gated (tailnet-only / password) like
-any other, and `/_download/<id>` serves it as an attachment.
+On the tailnet a `.pdf` view is wrapped in a thin HTML shell (an <iframe> to the
+native viewer) so the floating pills — back / share / download — appear on PDFs
+too, not just HTML. The <iframe> loads the raw bytes from `?raw=1`, which streams
+the file inline and Range-capable (so the native viewer stays fast). Over the
+public tunnel the file streams as-is (no shell). `/_download/<id>` serves it as
+an attachment. Full wrap/raw coverage lives in test_view_shell.py; here we pin
+the raw stream's native-ness, Range, external path and download.
 """
 
 import pytest
@@ -31,10 +33,11 @@ def _pdf_page(tmp_path, pid, **kw):
     return src
 
 
-def test_pdf_view_serves_native_inline(client, drop_home, tmp_path):
-    # Viewing a PDF streams the file to the native viewer — not an HTML wrapper.
+def test_pdf_raw_serves_native_inline(client, drop_home, tmp_path):
+    # The shell's <iframe> loads ?raw=1 — that streams the file to the native
+    # viewer (not an attachment, not an HTML wrapper).
     _pdf_page(tmp_path, "doc", name="Report")
-    r = client.get("/p/doc/")
+    r = client.get("/p/doc/?raw=1")
     assert r.status_code == 200
     assert r.headers["Content-Type"].startswith("application/pdf")
     assert r.data == _PDF_BYTES
@@ -42,11 +45,11 @@ def test_pdf_view_serves_native_inline(client, drop_home, tmp_path):
     assert "attachment" not in r.headers.get("Content-Disposition", "")
 
 
-def test_pdf_view_supports_range(client, drop_home, tmp_path):
+def test_pdf_raw_supports_range(client, drop_home, tmp_path):
     # The native viewer fetches the file in byte ranges (what makes it fast);
-    # the server must honour Range (send_file does) — a 206 with the slice.
+    # the raw stream must honour Range (send_file does) — a 206 with the slice.
     _pdf_page(tmp_path, "doc")
-    r = client.get("/p/doc/", headers={"Range": "bytes=0-3"})
+    r = client.get("/p/doc/?raw=1", headers={"Range": "bytes=0-3"})
     assert r.status_code == 206
     assert r.data == _PDF_BYTES[:4]
     assert r.headers.get("Accept-Ranges") == "bytes"
@@ -81,9 +84,12 @@ def test_pdf_view_requires_auth_cookie_over_tunnel(client, drop_home, tmp_path):
     r = client.get("/p/sec/", headers=_TUNNEL_HDR)
     assert r.status_code == 401
     assert b"%PDF" not in r.data
-    # Tailnet: served freely, no cookie.
+    # Tailnet: served freely, no cookie. The view is the wrapped shell; the raw
+    # bytes come from ?raw=1.
     tn = client.get("/p/sec/")
-    assert tn.status_code == 200 and tn.data == _PDF_BYTES
+    assert tn.status_code == 200 and tn.headers["Content-Type"].startswith("text/html")
+    raw = client.get("/p/sec/?raw=1")
+    assert raw.status_code == 200 and raw.data == _PDF_BYTES
     # Over the tunnel with the cookie: served.
     client.set_cookie("drop_auth_sec", auth.hash_password("pw"))
     ok = client.get("/p/sec/", headers=_TUNNEL_HDR)

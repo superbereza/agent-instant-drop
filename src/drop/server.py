@@ -223,6 +223,38 @@ def _markdown_page(text: str, title: str) -> str:
     return _MD_TEMPLATE.format(title=html.escape(title), body=body)
 
 
+_VIEW_SHELL_TMPL = """\
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title}</title>
+<style>
+ html,body{{margin:0;height:100%;background:Canvas}}
+ .ds-view{{position:fixed;inset:0;width:100vw;height:100vh;border:0;display:block}}
+ img.ds-view{{object-fit:contain;background:Canvas}}
+</style>
+</head><body>
+{inner}
+</body></html>
+"""
+
+
+def _view_shell(page_id: str, raw_url: str, mime: str, title: str,
+                with_share: bool) -> str:
+    """A thin HTML page that embeds a non-HTML file (PDF/image/…) and carries the
+    floating pills, so back/share/download reach every page type. The embed loads
+    the raw bytes from `raw_url` (same page + ?raw=1); Range is preserved there."""
+    src = html.escape(raw_url)
+    t = html.escape(title)
+    if mime.startswith("image/"):
+        inner = f'<img class="ds-view" src="{src}" alt="{t}">'
+    else:
+        inner = f'<iframe class="ds-view" src="{src}" title="{t}"></iframe>'
+    doc = _VIEW_SHELL_TMPL.format(title=t, inner=inner)
+    return _inject_back_bar(doc, page_id, with_share)
+
+
 def _page_url(pid: str, page) -> str:
     return f"/p/{pid}/{page.name}/" if page.name else f"/p/{pid}/"
 
@@ -926,6 +958,21 @@ def serve_page(page_id: str, filepath: str):
         except OSError:
             abort(404)
         resp = make_response(_inject_back_bar(markup, page_id, _management_allowed()), 200)
+        resp.headers["Content-Type"] = "text/html; charset=utf-8"
+        return resp
+
+    # Non-HTML single-file view on the tailnet: wrap the file in a thin shell so
+    # the floating pills appear on PDFs, images and other files too — not just
+    # HTML. The shell's <iframe>/<img> loads the raw bytes at ?raw=1 (Range
+    # preserved), and /_download still serves the real file. Streamed as-is when:
+    # raw=1 (the embed itself), over the public tunnel, the page opts out, or the
+    # target is a folder sub-asset (fetched by that page's own HTML, not a view).
+    if (not request.args.get("raw") and getattr(page, "back_bar", True)
+            and mime != "text/html" and not _request_is_external()
+            and page.source.is_file()):
+        shell = _view_shell(page_id, request.path + "?raw=1", mime,
+                            page.name or target.stem, _management_allowed())
+        resp = make_response(shell, 200)
         resp.headers["Content-Type"] = "text/html; charset=utf-8"
         return resp
     return send_file(str(target), mimetype=mime)
