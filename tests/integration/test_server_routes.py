@@ -623,7 +623,7 @@ def test_gallery_preview_grid(client, drop_home, tmp_path):
     _enable_gallery(drop_home)
     client.set_cookie("drop_index_auth", _enable_index(drop_home))
     body = client.get("/").data.decode()
-    assert "<iframe" in body          # preview is the default view
+    assert 'class="grid"' in body     # preview is the default view (grid, not <ul>)
     assert "/p/galp1/" in body
     assert "Preview" in body and "List" in body   # the toggle
 
@@ -642,7 +642,7 @@ def test_gallery_enumerates_on_tailnet_without_password(client, drop_home, tmp_p
     _mk_static(drop_home, tmp_path, "galtn", is_public=True)
     _enable_gallery(drop_home)
     body = client.get("/").data.decode()
-    assert "<iframe" in body
+    assert 'class="thumb"' in body    # preview media present (img or iframe)
     assert "/p/galtn/" in body
 
 
@@ -841,7 +841,7 @@ def test_gallery_cards_have_trash_and_overflow(client, drop_home, tmp_path):
     s.write_text("<h1>s</h1>")
     storage.add_page(storage.Page(page_id="stat", source=s, type="static"))
     body = client.get("/?view=preview").get_data(as_text=True)
-    assert "<iframe" in body                      # really the preview grid
+    assert 'class="thumb"' in body                # really the preview grid (img or iframe media)
     assert 'data-trash="stat"' in body            # trash on the card
     assert 'data-overflow="stat"' in body         # ⋯ opens the instant menu
     # Download is in the ⋯ menu now, not a direct card icon.
