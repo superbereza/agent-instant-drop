@@ -376,7 +376,7 @@ def test_share_control_in_gallery_grid(client, drop_home, tmp_path):
     _mk_static(drop_home, tmp_path, "shg1", is_public=True)
     _enable_gallery(drop_home)
     body = client.get("/").data.decode()
-    assert 'data-share-trigger="shg1"' in body
+    assert 'data-overflow="shg1"' in body          # ⋯ → menu with Share…
     assert body.count("drop-share-asset") == 1
 
 
@@ -384,15 +384,15 @@ def test_share_control_in_gallery_list(client, drop_home, tmp_path):
     _mk_static(drop_home, tmp_path, "shg2", is_public=True)
     _enable_gallery(drop_home)
     body = client.get("/?view=list").data.decode()
-    assert 'data-share-trigger="shg2"' in body
+    assert 'data-overflow="shg2"' in body
     assert "drop-share-asset" in body
 
 
 def test_share_control_in_plain_list(client, drop_home, tmp_path):
-    # gallery OFF → plain index list still carries the per-page Share control + asset
+    # gallery OFF → plain index list still carries the per-page ⋯ control + asset
     _mk_static(drop_home, tmp_path, "shg3", is_public=True)
     body = client.get("/").data.decode()
-    assert 'data-share-trigger="shg3"' in body
+    assert 'data-overflow="shg3"' in body
     assert "drop-share-asset" in body
 
 
@@ -549,16 +549,16 @@ def test_bar_has_share_and_download_icons(client, drop_home, tmp_path):
 
 
 def test_gallery_list_download_only_for_static(client, drop_home, tmp_path):
-    # Download now lives in the card's ⋯ menu (client-rendered). A static page's
-    # Share info reports it downloadable; an app has no Share surface (404), so
-    # no download — same end state as before, moved behind the menu.
+    # Download lives in the card's ⋯ menu, offered only when the ⋯ carries
+    # data-dl — set for static pages, not for apps (no download).
     s = tmp_path / "s.html"
     s.write_text("<h1>s</h1>")
     storage.add_page(storage.Page(page_id="stat", source=s, type="static"))
     storage.add_page(storage.Page(
         page_id="app1", source=tmp_path / "app1", type="app", run_cmd="sleep 1"))
-    assert client.get("/_share/stat").get_json()["downloadable"] is True
-    assert client.get("/_share/app1").status_code == 404
+    body = client.get("/?view=list").get_data(as_text=True)
+    assert 'data-overflow="stat" data-dl="1"' in body
+    assert 'data-overflow="app1" data-dl="1"' not in body   # apps: no download
 
 
 def test_gallery_cards_have_trash_and_overflow(client, drop_home, tmp_path):
@@ -569,9 +569,8 @@ def test_gallery_cards_have_trash_and_overflow(client, drop_home, tmp_path):
     body = client.get("/?view=preview").get_data(as_text=True)
     assert "<iframe" in body                      # really the preview grid
     assert 'data-trash="stat"' in body            # trash on the card
-    assert 'data-share-trigger="stat"' in body    # ⋯ overflow opens the menu
-    assert 'data-menu="card"' in body
-    # Download is in the menu now, not a direct card icon.
+    assert 'data-overflow="stat"' in body         # ⋯ opens the instant menu
+    # Download is in the ⋯ menu now, not a direct card icon.
     assert 'class="ds-download" href="/_download/stat"' not in body
 
 

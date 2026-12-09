@@ -319,16 +319,18 @@ def _acts(pid: str, is_static: bool) -> str:
     return f'<span class="ds-acts">{dl}{_share_trigger(pid)}</span>'
 
 
-def _card_ctls(pid: str) -> str:
+def _card_ctls(pid: str, downloadable: bool) -> str:
     """Dashboard card/row controls: a trash (delete, confirmed in the JS) on the
-    card, plus a three-dots overflow that opens the Share menu in 'card' mode
-    (that menu carries Download; delete lives on the card trash, not the menu)."""
+    card, plus a three-dots overflow that opens a small menu — Download (when
+    downloadable) + Share… — instantly (no fetch); Share… then loads the sharing
+    popover. Delete lives on the card trash, not the menu."""
     e = html.escape(pid)
+    dl = ' data-dl="1"' if downloadable else ""
     trash = (f'<button class="ds-trash" type="button" data-trash="{e}" '
              f'title="Delete" aria-label="Delete">{_TRASH_SVG}</button>')
-    dots = (f'<button class="ds-dots ds-share-trigger" type="button" '
-            f'data-share-trigger="{e}" data-menu="card" aria-haspopup="menu" '
-            f'aria-expanded="false" title="More" aria-label="More">{_DOTS_SVG}</button>')
+    dots = (f'<button class="ds-dots" type="button" data-overflow="{e}"{dl} '
+            f'aria-haspopup="menu" aria-expanded="false" title="More" '
+            f'aria-label="More">{_DOTS_SVG}</button>')
     return f'<span class="ds-acts">{trash}{dots}</span>'
 
 
@@ -362,7 +364,7 @@ def _list_items(pages) -> str:
             '<li style="display:flex;align-items:center;justify-content:space-between;gap:1em">'
             f'<span><a href="{html.escape(url)}">{html.escape(label)}</a>'
             f"{' — ' + html.escape(desc) if desc else ''}</span>"
-            f'{_card_ctls(pid)}'
+            f'{_card_ctls(pid, page.type == "static")}'
             "</li>"
         )
     return "<ul>" + "".join(items) + "</ul>"
@@ -391,7 +393,7 @@ def _render_gallery(pages, view: str, sort: str = "desc") -> str:
             label = page.name or pid
             url = _page_url(pid, page)
             desc = f'<div class="desc">{html.escape(page.description)}</div>' if page.description else ""
-            trigger = _card_ctls(pid)
+            trigger = _card_ctls(pid, page.type == "static")
             cards.append(
                 '<div class="card">'
                 '<div class="head" style="display:flex;align-items:flex-start;'
@@ -414,14 +416,16 @@ _SHARE_ASSET = r'''<!--drop-share-asset-->
     ink (#000/#fff) when the page has a solid background. */
  /* Two floating oval pills (not a full-width plank): a '← drop' pill top-left
     and a download+share bubble top-right. Each is fixed to its own corner. */
+ /* Both pills share one fixed height (box-sizing + centered content) so the
+    text pill and the icon-button pill line up; a light, tight shadow. */
  .ds-pill{position:fixed;top:12px;z-index:2147483646;display:inline-flex;
-   align-items:center;gap:2px;padding:5px 7px;border-radius:999px;
+   align-items:center;gap:2px;height:36px;box-sizing:border-box;padding:0 6px;border-radius:999px;
    font:13.5px/1.4 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;
    background:color-mix(in srgb, var(--ds-bg,Canvas) 80%, transparent);
    -webkit-backdrop-filter:saturate(180%) blur(14px);backdrop-filter:saturate(180%) blur(14px);
    border:0.5px solid color-mix(in srgb, var(--ds-ink,CanvasText) 16%, transparent);
-   box-shadow:0 4px 16px rgba(0,0,0,.15);color:var(--ds-ink,CanvasText)}
- .ds-pill-l{left:12px;padding:6px 14px}
+   box-shadow:0 1px 5px rgba(0,0,0,.08);color:var(--ds-ink,CanvasText)}
+ .ds-pill-l{left:12px;padding:0 15px}
  .ds-pill-r{right:12px}
  @supports not (background: color-mix(in srgb, red 50%, transparent)){
    .ds-pill{background:rgba(245,245,247,.92)}}
@@ -491,15 +495,21 @@ _SHARE_ASSET = r'''<!--drop-share-asset-->
   var CHIP={A:["__LOCK_SVG__","Tailnet only",""],B:["__KEY_SVG__","Password-protected",""],C:["__GLOBE_SVG__","Public on the internet","ds-warn"]};
   function linkRow(label,val){return '<button class="ds-row" data-copy="'+esc(val)+'"><span class="ds-t"><span class="ds-lbl">'+esc(label)+'</span><span class="ds-sub ds-mono">'+esc(val)+'</span></span><span class="ds-copy">⧉</span></button>';}
   function actRow(action,label,cls,sub){return '<button class="ds-row'+(cls?" "+cls:"")+'" data-action="'+action+'"><span class="ds-t"><span class="ds-lbl">'+esc(label)+'</span>'+(sub?'<span class="ds-sub">'+esc(sub)+'</span>':'')+'</span></button>';}
-  function dlRow(){return '<a class="ds-row" href="/_download/'+encodeURIComponent(curId)+'" download><span class="ds-t"><span class="ds-lbl">Download</span></span></a>';}
+  function miniMenu(dl){
+    // The instant three-dots menu (no fetch): Download (when available) + Share…
+    var h='';
+    if(dl){h+='<a class="ds-row" href="/_download/'+encodeURIComponent(curId)+'" download><span class="ds-t"><span class="ds-lbl">Download</span></span></a>';}
+    h+='<button class="ds-row" data-act="open-share"><span class="ds-t"><span class="ds-lbl">Share…</span></span></button>';
+    return h;
+  }
   function render(info){
-    // 'card' mode (the dashboard three-dots): add a Download row, and drop the
-    // Delete row — on the dashboard delete is the card's own trash button.
+    // 'card' mode (reached via the three-dots Share…): drop the Delete row —
+    // on the dashboard delete is the card's own trash button. Download lives in
+    // the three-dots menu, so it's not repeated here.
     var card=curMode==="card";
     function del(){return card?"":'<div class="ds-sep"></div>'+actRow("delete","Delete link","ds-danger");}
     var c=CHIP[info.state]||CHIP.A;
     var h='<div class="ds-head"><div class="ds-name">'+esc(info.name)+'</div><div class="ds-state '+c[2]+'">'+c[0]+' <span>'+esc(c[1])+'</span></div></div>';
-    if(card&&info.downloadable){h+='<div class="ds-sep"></div>'+dlRow();}
     if(info.state==="A"){
       h+='<div class="ds-sep"></div>'+linkRow("Tailnet link",info.tailnet_url)+'<div class="ds-sep"></div>'
        +actRow("publish_password","Publish with password","ds-primary")
@@ -535,6 +545,22 @@ _SHARE_ASSET = r'''<!--drop-share-asset-->
     document.body.appendChild(pop);place(trigger);trigger.setAttribute("aria-expanded","true");
     fetch("/_share/"+encodeURIComponent(id)).then(function(r){return r.json();}).then(function(info){if(pop){pop.innerHTML=render(info);place(trigger);}}).catch(function(){toast("Couldn't load");});
   }
+  function openOverflow(trigger){
+    // The three-dots menu: render instantly, no network. Share… loads the
+    // sharing popover on demand (loadShare).
+    var id=trigger.getAttribute("data-overflow");
+    close();curTrigger=trigger;curId=id;curMode="card";confirmDel=false;
+    pop=document.createElement("div");pop.className="ds-pop";pop.setAttribute("role","menu");
+    pop.innerHTML=miniMenu(trigger.hasAttribute("data-dl"));
+    document.body.appendChild(pop);place(trigger);trigger.setAttribute("aria-expanded","true");
+  }
+  function loadShare(){
+    if(!pop)return;
+    pop.innerHTML='<div class="ds-head"><div class="ds-sub">…</div></div>';
+    fetch("/_share/"+encodeURIComponent(curId)).then(function(r){return r.json();})
+     .then(function(info){if(pop){pop.innerHTML=render(info);if(curTrigger)place(curTrigger);}})
+     .catch(function(){toast("Couldn't load");});
+  }
   function post(action){
     fetch("/_share/"+encodeURIComponent(curId),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:action})})
      .then(function(r){if(r.status===503){toast("External sharing unavailable (no tunnel)");return null;}return r.json();})
@@ -555,10 +581,13 @@ _SHARE_ASSET = r'''<!--drop-share-asset-->
       if(!trash.classList.contains("ds-armed")){disarmTrash();trash.classList.add("ds-armed");trash.title="Click again to delete";return;}
       var pid=trash.getAttribute("data-trash");trash.classList.remove("ds-armed");trash.title="Delete";trashDelete(pid,trash);return;}
     disarmTrash();
+    var ov=e.target.closest("[data-overflow]");
+    if(ov){e.preventDefault();if(pop&&curTrigger===ov){close();}else{openOverflow(ov);}return;}
     var trig=e.target.closest("[data-share-trigger]");
     if(trig){e.preventDefault();if(pop&&curTrigger===trig){close();}else{openFor(trig);}return;}
     if(pop&&!e.target.closest(".ds-pop")){close();return;}
     var row=e.target.closest(".ds-row");if(!row||!pop)return;
+    if(row.getAttribute("data-act")==="open-share"){loadShare();return;}
     if(row.hasAttribute("data-copy")){confirmDel=false;copy(row.getAttribute("data-copy"));return;}
     var action=row.getAttribute("data-action");if(!action)return;
     if(action==="delete"){if(!confirmDel){confirmDel=true;row.querySelector(".ds-lbl").textContent="Confirm delete?";return;}post("delete");return;}
@@ -740,10 +769,6 @@ def _share_info(page_id: str, page) -> dict:
         "name": page.name or page_id,
         "tailnet_url": request.host_url.rstrip("/") + suffix,
         "password_known": bool(page.password),
-        # The Share endpoint is static-only, so anything reaching here is
-        # downloadable (file → attachment, folder → zip). The card-mode menu
-        # shows a Download row when this is true.
-        "downloadable": True,
     }
     if state in ("B", "C"):
         base = _external_base()
