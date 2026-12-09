@@ -1,12 +1,13 @@
 [project]
 name = "agent-instant-drop"
-version = "2.14.0"
+version = "2.15.0"
 description = "Drop any file, app, or prototype to your human"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
     "flask>=3.0",
     "markdown>=3.5",
+    "waitress>=3.0",
 ]
 
 [project.optional-dependencies]

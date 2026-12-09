@@ -35,6 +35,30 @@ def test_start_server_pid_fallback(drop_home, free_port, monkeypatch):
         server.stop_server()
 
 
+def test_start_server_systemd_enables_for_reboot(drop_home, monkeypatch):
+    # The systemd path must ENABLE drop.service (so it survives a reboot), not
+    # just restart it. Mock systemd so no real units are touched.
+    monkeypatch.setattr("drop.lifecycle.server.has_systemd", lambda: True)
+    monkeypatch.setattr("drop.lifecycle.server._load_pid", lambda: 0)
+    monkeypatch.setattr(utils, "wait_for_port", lambda *a, **k: True)
+    calls = []
+
+    class _R:
+        returncode = 0
+        stdout = stderr = b""
+
+    def fake_run(cmd, **kw):
+        calls.append(list(cmd))
+        return _R()
+
+    monkeypatch.setattr(server.subprocess, "run", fake_run)
+
+    res = server.start_server(port=9999, host="127.0.0.1", no_tunnel=True)
+    assert res.error is None
+    assert any(c[:4] == ["systemctl", "--user", "enable", "drop.service"] for c in calls), calls
+    assert any(c[:4] == ["systemctl", "--user", "restart", "drop.service"] for c in calls), calls
+
+
 @pytest.mark.integration
 def test_stop_server_clears_pid(drop_home, free_port, monkeypatch):
     monkeypatch.setattr("drop.lifecycle.server.has_systemd", lambda: False)

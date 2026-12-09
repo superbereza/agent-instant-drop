@@ -87,6 +87,16 @@ def start_server(*, port: int, host: str, no_tunnel: bool) -> StartResult:
         env_file = Path(os.environ.get("DROP_HOME") or Path.home() / ".drop") / "systemd.env"
         env_file.parent.mkdir(parents=True, exist_ok=True)
         env_file.write_text(f"DROP_PORT={port}\n")
+        # Enable the unit (+ linger) so the server comes back on its own after a
+        # reboot — otherwise the tunnel service (which IS enabled) comes up to an
+        # origin that isn't there, and every external request 502s. Best-effort:
+        # a failure here must not block the start itself.
+        for extra in (["systemctl", "--user", "enable", "drop.service"],
+                      ["loginctl", "enable-linger"]):
+            try:
+                subprocess.run(extra, check=False, capture_output=True, timeout=5)
+            except (subprocess.SubprocessError, FileNotFoundError):
+                pass
         # Restart the unit (or start if not running) so it picks up new env
         try:
             subprocess.run(

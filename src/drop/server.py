@@ -970,4 +970,10 @@ def run_server(port: int | None = None, host: str | None = None) -> None:
         # server directly on the public internet. Override with DROP_HOST if
         # you truly need a wider bind.
         host = os.environ.get("DROP_HOST", "127.0.0.1")
-    app.run(host=host, port=port, debug=False, use_reloader=False)
+    # Serve via waitress (a production WSGI server) rather than Flask's built-in
+    # dev server: the dev server is single-threaded and can hang on one slow
+    # request, which stalls every other request and makes the Cloudflare tunnel
+    # return 502. waitress is multi-threaded and robust, and pure-Python so it
+    # works the same under systemd (Linux) and launchd (macOS).
+    from waitress import serve
+    serve(app, host=host, port=port, threads=8)
