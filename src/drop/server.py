@@ -260,15 +260,15 @@ def _page_url(pid: str, page) -> str:
 
 
 _SHARE_SVG = (
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" '
-    'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
-    '<path d="M12 15V4"/><path d="M8.5 7.5 12 4l3.5 3.5"/>'
-    '<path d="M6 11v8a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1v-8"/></svg>'
+    "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.7' "
+    "stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'>"
+    "<path d='M12 15V4'/><path d='M8.5 7.5 12 4l3.5 3.5'/>"
+    "<path d='M6 11v8a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1v-8'/></svg>"
 )
 _DOWNLOAD_SVG = (
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" '
-    'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
-    '<path d="M12 4v11"/><path d="M8.5 11.5 12 15l3.5-3.5"/><path d="M5 20h14"/></svg>'
+    "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.7' "
+    "stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'>"
+    "<path d='M12 4v11'/><path d='M8.5 11.5 12 15l3.5-3.5'/><path d='M5 20h14'/></svg>"
 )
 # Icons below use SINGLE-quoted attributes so the same markup is safe inside both
 # Python f-strings and JS double-quoted string literals (the Share menu embeds them).
@@ -461,6 +461,8 @@ _SHARE_ASSET = r'''<!--drop-share-asset-->
    padding:7px 8px;border-radius:7px}
  .ds-row:hover{background:color-mix(in srgb, var(--ds-ink,CanvasText) 9%, transparent)}
  .ds-row .ds-t{flex:1;min-width:0}
+ .ds-row .ds-ic{flex:none;display:inline-flex;align-items:center;color:color-mix(in srgb, var(--ds-ink,CanvasText) 60%, transparent)}
+ .ds-row .ds-ic svg{width:16px;height:16px}
  .ds-row .ds-lbl{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
  .ds-row .ds-sub{display:block;font-size:11px;color:color-mix(in srgb, var(--ds-ink,CanvasText) 50%, transparent)}
  .ds-row.ds-primary .ds-lbl{color:#0a74e6}
@@ -496,10 +498,11 @@ _SHARE_ASSET = r'''<!--drop-share-asset-->
   function linkRow(label,val){return '<button class="ds-row" data-copy="'+esc(val)+'"><span class="ds-t"><span class="ds-lbl">'+esc(label)+'</span><span class="ds-sub ds-mono">'+esc(val)+'</span></span><span class="ds-copy">⧉</span></button>';}
   function actRow(action,label,cls,sub){return '<button class="ds-row'+(cls?" "+cls:"")+'" data-action="'+action+'"><span class="ds-t"><span class="ds-lbl">'+esc(label)+'</span>'+(sub?'<span class="ds-sub">'+esc(sub)+'</span>':'')+'</span></button>';}
   function miniMenu(dl){
-    // The instant three-dots menu (no fetch): Download (when available) + Share…
+    // The instant three-dots menu (no fetch): Download (when available) + Share…,
+    // each with a left-aligned drawn icon.
     var h='';
-    if(dl){h+='<a class="ds-row" href="/_download/'+encodeURIComponent(curId)+'" download><span class="ds-t"><span class="ds-lbl">Download</span></span></a>';}
-    h+='<button class="ds-row" data-act="open-share"><span class="ds-t"><span class="ds-lbl">Share…</span></span></button>';
+    if(dl){h+='<a class="ds-row" href="/_download/'+encodeURIComponent(curId)+'" download><span class="ds-ic">__DL_ICON__</span><span class="ds-t"><span class="ds-lbl">Download</span></span></a>';}
+    h+='<button class="ds-row" data-act="open-share"><span class="ds-ic">__SHARE_ICON__</span><span class="ds-t"><span class="ds-lbl">Share…</span></span></button>';
     return h;
   }
   function render(info){
@@ -603,7 +606,9 @@ _SHARE_ASSET = r'''<!--drop-share-asset-->
 _SHARE_ASSET = (_SHARE_ASSET
                 .replace("__LOCK_SVG__", _LOCK_SVG)
                 .replace("__KEY_SVG__", _KEY_SVG)
-                .replace("__GLOBE_SVG__", _GLOBE_SVG))
+                .replace("__GLOBE_SVG__", _GLOBE_SVG)
+                .replace("__DL_ICON__", _DOWNLOAD_SVG)
+                .replace("__SHARE_ICON__", _SHARE_SVG))
 
 
 def _bar(page_id: str, with_share: bool) -> str:

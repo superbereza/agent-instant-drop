@@ -46,3 +46,13 @@ def test_share_asset_has_overflow_and_trash_handlers(client, drop_home, tmp_path
     assert "data-trash" in s                          # card-trash click handler
     assert "data-overflow" in s                       # instant three-dots menu
     assert "open-share" in s                           # Share… loads the popover
+
+
+def test_overflow_menu_rows_have_left_icons(client, drop_home, tmp_path):
+    # Download + Share… in the ⋯ menu each carry a left-aligned drawn icon.
+    s = server._SHARE_ASSET
+    assert "ds-ic" in s                                # icon slot on the row
+    assert s.count("<svg") >= 2                        # both row icons drawn
+    # the download + share glyphs are injected into the menu
+    assert "M5 20h14" in s                             # download icon path
+    assert "M6 11v8" in s                              # share icon path
