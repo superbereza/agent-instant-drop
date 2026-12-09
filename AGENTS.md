@@ -34,6 +34,10 @@ drop tunnel release                     # tear it all down (service + DNS CNAME 
 # → external shares become https://<magic>-drop.powrd.cc/p/<id>/ (vs a random *.trycloudflare.com)
 # needs ~/.cloudflared/cert.pem once (cloudflared tunnel login). drop tunnel url <URL> pins by hand.
 drop gallery on                         # dashboard becomes a preview grid of all links (list/preview toggle)
+# → gallery cards show static thumbnails: images/PDFs render with no browser (PyMuPDF);
+#   HTML/decks/folders/apps need a one-time `drop-install-browser` (headless chromium).
+drop gallery warm                       # (re)build the thumbnail cache now (--force to rebuild all)
+drop-install-browser                    # install headless chromium so HTML pages get thumbnails too
 drop index-path --random                # move the dashboard off / to a secret path (/ → 404)
 drop index-otp --on                     # enrol a master TOTP: show QR + otpauth:// (1Password/Google Auth)
 # → dashboard becomes reachable over the tunnel behind a 6-digit code, and a

@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# drop-install-browser — install a headless chromium so drop can render HTML
+# preview thumbnails (decks, markdown, folders, apps) for the gallery.
+# Agent-callable (bare command when installed as a plugin; bin/ is on PATH). Idempotent.
+#
+# Image and PDF thumbnails need NO browser (PyMuPDF). This is only for faithfully
+# screenshotting arbitrary HTML/JS. We use Playwright's self-contained
+# `chromium-headless-shell` build (cleaner than apt/snap on modern Ubuntu) but
+# drop drives it directly by subprocess — no Playwright Python dependency.
+#
+# Needs: node/npx (for the one-time download) and, for system libs,
+# `playwright install-deps` which uses sudo. After install, drop finds the
+# binary automatically (~/.cache/ms-playwright). Point drop elsewhere with
+# DROP_CHROMIUM=/path/to/chrome.
+set -euo pipefail
+
+if ! command -v npx >/dev/null 2>&1; then
+    echo "drop-install-browser: 'npx' (Node.js) not found." >&2
+    echo "  Install Node first, or set DROP_CHROMIUM to an existing chromium binary." >&2
+    exit 1
+fi
+
+echo "Installing chromium-headless-shell via Playwright (one-time download)…"
+npx --yes playwright install chromium-headless-shell
+
+echo "Installing system libraries (needs sudo)…"
+if command -v sudo >/dev/null 2>&1; then
+    npx --yes playwright install-deps chromium || {
+        echo "  install-deps failed; the browser may still work, or install libs by hand." >&2
+    }
+else
+    echo "  no sudo — skipping system libs; install them by hand if the browser won't launch." >&2
+fi
+
+# Report what drop will find.
+shell=$(find "$HOME/.cache/ms-playwright" -type f \
+    \( -name chrome-headless-shell -o -name headless_shell -o -name chrome \) \
+    2>/dev/null | head -n1 || true)
+if [ -n "$shell" ]; then
+    echo "Done. drop will use: $shell"
+    echo "Rebuild previews now with: drop gallery warm"
+else
+    echo "Install finished but no binary was found under ~/.cache/ms-playwright." >&2
+    echo "  Set DROP_CHROMIUM to your chromium path if drop can't find one." >&2
+    exit 1
+fi
