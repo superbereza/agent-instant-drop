@@ -15,6 +15,14 @@ DROP = sys.executable, "-m", "drop.cli"
 
 def _drop(*args, drop_home: Path, expect_ok: bool = True):
     env = {**os.environ, "DROP_HOME": str(drop_home)}
+    # Every e2e fixture lives under tmp_path (the OS temp dir) by construction,
+    # so each `add` here is the deliberate --allow-tmp override case. Inject the
+    # flag (unless a test passes its own) so the ephemeral-source guard doesn't
+    # mask what these tests actually check. The guard's own refusal is covered
+    # by test_add_refuses_tmp_source_without_allow below.
+    args = list(args)
+    if args and args[0] == "add" and "--allow-tmp" not in args:
+        args.append("--allow-tmp")
     p = subprocess.run([*DROP, *args], capture_output=True, text=True, env=env, timeout=20)
     if expect_ok and p.returncode != 0:
         raise AssertionError(
@@ -43,6 +51,20 @@ def test_status_no_pages(drop_home):
 def test_list_no_pages(drop_home):
     p = _drop("list", drop_home=drop_home)
     assert p.returncode == 0
+
+
+@pytest.mark.e2e
+def test_add_refuses_tmp_source_without_allow(drop_home, tmp_path):
+    # Publishing from a temp dir without --allow-tmp is refused (the link would
+    # 404 after the next reboot). Call drop directly — _drop injects the flag.
+    f = tmp_path / "scratch.html"
+    f.write_text("<h1>hi</h1>")
+    env = {**os.environ, "DROP_HOME": str(drop_home)}
+    p = subprocess.run([*DROP, "add", str(f)], capture_output=True, text=True,
+                       env=env, timeout=20)
+    assert p.returncode == 1
+    assert "--allow-tmp" in p.stderr
+    assert "temporary" in p.stderr.lower() or "reboot" in p.stderr.lower()
 
 
 # add — static page (tailnet-only, no password by default)
