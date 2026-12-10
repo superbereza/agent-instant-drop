@@ -72,6 +72,7 @@ def test_record_ua_concurrent_threads_exact_count(drop_home):
         th.start()
     for th in threads:
         th.join()
+    unfurl.flush()
     data = json.loads(unfurl.tally_path().read_text())   # parses: not corrupt
     assert sum(v["count"] for v in data.values()) == 800
     assert not list(drop_home.glob("*.tmp"))              # no temp leftovers
@@ -89,3 +90,54 @@ def test_reset_tally(drop_home):
     unfurl.reset_tally()
     assert unfurl.load_tally() == {}
     unfurl.reset_tally()               # idempotent with no file
+
+
+# ---- final-review fixes ----
+
+def test_pinterest_inapp_browser_is_not_a_crawler():
+    human = ("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 "
+             "(KHTML, like Gecko) Mobile/15E148 [Pinterest/iOS]")
+    assert unfurl.is_crawler(human) is False
+    assert unfurl.is_crawler("Pinterest/0.2 (+https://www.pinterest.com/bot.html)") is True
+    assert unfurl.is_crawler("Mozilla/5.0 (compatible; Pinterestbot/1.0)") is True
+
+
+def test_record_ua_debounces_disk_writes(drop_home, monkeypatch):
+    writes = []
+    real = unfurl._write_atomic
+    monkeypatch.setattr(unfurl, "_write_atomic", lambda p, d: (writes.append(1), real(p, d)))
+    monkeypatch.setattr(unfurl, "FLUSH_INTERVAL", 3600)
+    unfurl.flush()                      # start a fresh debounce window
+    writes.clear()
+    for _ in range(100):
+        unfurl.record_ua("TelegramBot", True)
+    assert len(writes) == 0             # nothing on the request path within the window
+    assert unfurl.load_tally()["TelegramBot"]["count"] == 100   # in-process view merged
+    unfurl.flush()
+    assert len(writes) == 1
+    import json
+    assert json.loads(unfurl.tally_path().read_text())["TelegramBot"]["count"] == 100
+
+
+def test_reset_is_not_undone_by_a_later_flush(drop_home, monkeypatch):
+    monkeypatch.setattr(unfurl, "FLUSH_INTERVAL", 3600)
+    unfurl.record_ua("old-agent", False)
+    unfurl.flush()
+    unfurl.tally_path().unlink()        # `drop unfurl --reset` from another process
+    unfurl.record_ua("new-agent", False)
+    unfurl.flush()
+    assert set(unfurl.load_tally()) == {"new-agent"}
+
+
+def test_crawler_keys_have_reserved_budget_past_cap(drop_home, monkeypatch):
+    monkeypatch.setattr(unfurl, "MAX_KEYS", 2)
+    unfurl.record_ua("junk-1", False)
+    unfurl.record_ua("junk-2", False)
+    unfurl.record_ua("junk-3", False)           # dropped: cap reached
+    unfurl.record_ua("NewBot TelegramBot", True)  # crawler: still accepted
+    assert set(unfurl.load_tally()) == {"junk-1", "junk-2", "NewBot TelegramBot"}
+
+
+def test_load_tally_drops_malformed_entries(drop_home):
+    unfurl.tally_path().write_text('{"ok": {"count": 1, "crawler": false}, "bad": 5}')
+    assert set(unfurl.load_tally()) == {"ok"}

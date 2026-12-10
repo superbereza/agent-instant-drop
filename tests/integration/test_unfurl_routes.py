@@ -217,3 +217,49 @@ def test_crawler_gets_real_subasset_of_folder_page(client, drop_home, tmp_path):
     root = client.get("/p/fd1/site/", headers=_ext(TG)).get_data(as_text=True)
     assert _meta(root, "og:title") == "site"
     assert _meta(client.get("/p/fd1/", headers=_ext(TG)).get_data(as_text=True), "og:title") == "site"
+
+
+# ---- final-review fixes ----
+
+def test_og_card_not_publicly_cacheable_and_varies_on_ua(client, drop_home, tmp_path):
+    _img(tmp_path, "cc1", is_public=True)
+    r = client.get("/p/cc1/", headers=_ext(TG))
+    assert "public" not in r.headers.get("Cache-Control", "")
+    assert "User-Agent" in r.headers.get("Vary", "")
+    human = client.get("/p/cc1/", headers=_ext(CHROME))
+    assert "User-Agent" in human.headers.get("Vary", "")
+
+
+def _renderable_html(tmp_path, monkeypatch, pid, result):
+    calls = []
+    monkeypatch.setattr(thumbs, "can_thumb", lambda page: True)
+
+    def fake_render(page, base):
+        calls.append(page.page_id)
+        if result:
+            thumbs.thumb_path(page.page_id).parent.mkdir(parents=True, exist_ok=True)
+            _write_png(thumbs.thumb_path(page.page_id))
+            return thumbs.thumb_path(page.page_id)
+        return None
+    monkeypatch.setattr(thumbs, "render", fake_render)
+    _html(tmp_path, pid, is_public=True)
+    return calls
+
+
+def test_og_png_failed_render_not_retried_per_request(client, drop_home, tmp_path, monkeypatch):
+    calls = _renderable_html(tmp_path, monkeypatch, "rr1", result=False)
+    for _ in range(5):
+        assert client.get("/_og/rr1.png", headers=_TUNNEL).status_code == 404
+    assert calls == ["rr1"]                      # negative-cached after one failure
+
+
+def test_og_png_does_not_wait_on_busy_render(client, drop_home, tmp_path, monkeypatch):
+    calls = _renderable_html(tmp_path, monkeypatch, "rr2", result=True)
+    assert server._og_render_lock.acquire(blocking=False)
+    try:
+        r = client.get("/_og/rr2.png", headers=_TUNNEL)
+    finally:
+        server._og_render_lock.release()
+    assert r.status_code == 404 and calls == []  # no thread parked behind chromium
+    r2 = client.get("/_og/rr2.png", headers=_TUNNEL)
+    assert r2.status_code == 200 and calls == ["rr2"]

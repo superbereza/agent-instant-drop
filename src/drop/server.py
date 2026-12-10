@@ -15,11 +15,13 @@ import html
 import io
 import mimetypes
 import os
+import threading
+import time
 import zipfile
 from pathlib import Path
 
 import markdown
-from flask import Flask, Response, abort, make_response, request, send_file
+from flask import Flask, Response, abort, g, make_response, request, send_file
 
 from . import config, storage, otp, thumbs, unfurl
 from .auth import RateLimiter, verify_password, hash_password, generate_password
@@ -691,6 +693,15 @@ def _gate_page(page, page_id: str):
     return None
 
 
+@app.after_request
+def _vary_on_ua(resp):
+    """A public page answers a crawler with the og card and a human with the
+    content, so caches must key it on User-Agent."""
+    if g.get("unfurl_vary"):
+        resp.vary.add("User-Agent")
+    return resp
+
+
 @app.route("/p/<page_id>/", defaults={"filepath": ""})
 @app.route("/p/<page_id>/<path:filepath>")
 def serve_page(page_id: str, filepath: str):
@@ -704,6 +715,7 @@ def serve_page(page_id: str, filepath: str):
     # Only the page root becomes the card: a folder page's sub-assets (its own
     # images, CSS — e.g. fetched by slack-imgproxy) are served as real bytes.
     if _request_is_external() and _page_state(page) == "C":
+        g.unfurl_vary = True  # the response depends on the UA (card vs content)
         ua = request.headers.get("User-Agent", "")
         is_bot = unfurl.is_crawler(ua)
         unfurl.record_ua(ua, is_bot)
@@ -711,7 +723,10 @@ def serve_page(page_id: str, filepath: str):
         if is_bot and at_root:
             resp = make_response(_og_document(page_id, page), 200)
             resp.headers["Content-Type"] = "text/html; charset=utf-8"
-            resp.headers["Cache-Control"] = "public, max-age=300"
+            # private: a shared cache (CF cache-everything, a proxy) must never
+            # hand this card to a human in place of the content.
+            resp.headers["Cache-Control"] = "private, max-age=300"
+            resp.headers["Vary"] = "User-Agent"
             return resp
 
     # Read-access gate (tailnet-only 404 + password/OTP login over the tunnel),
@@ -884,6 +899,34 @@ def _og_document(page_id: str, page) -> str:
     )
 
 
+# /_og is unauthenticated, so its on-demand render must not be a lever for the
+# internet: one render at a time across all pages, a request never parks behind
+# a running render (it gets the cached PNG or a 404), and a failed render is not
+# retried for _OG_RETRY_SEC (else every hit would relaunch chromium).
+_og_render_lock = threading.Lock()
+_og_failed: dict[str, float] = {}
+_OG_RETRY_SEC = 600.0
+
+
+def _og_ensure_thumb(page) -> None:
+    pid = page.page_id
+    if thumbs.is_fresh(page) or not thumbs.can_thumb(page):
+        return
+    if time.monotonic() - _og_failed.get(pid, float("-inf")) < _OG_RETRY_SEC:
+        return
+    if not _og_render_lock.acquire(blocking=False):
+        return
+    try:
+        if thumbs.is_fresh(page):  # rendered by the request we raced
+            return
+        if thumbs.render(page, f"http://127.0.0.1:{_server_port()}") is None:
+            _og_failed[pid] = time.monotonic()
+        else:
+            _og_failed.pop(pid, None)
+    finally:
+        _og_render_lock.release()
+
+
 @app.route("/_og/<page_id>.png")
 def og_image(page_id: str):
     """Public preview image for link-preview cards. Unlike /_thumb there is no
@@ -893,12 +936,11 @@ def og_image(page_id: str):
     if page is None or page.type != "static" or _page_state(page) != "C":
         abort(404)
     t = thumbs.thumb_path(page.page_id)
-    if not thumbs.is_fresh(page) and thumbs.can_thumb(page):
-        thumbs.render(page, f"http://127.0.0.1:{_server_port()}")
+    _og_ensure_thumb(page)
     if not t.exists():
         abort(404)
     resp = send_file(str(t), mimetype="image/png")
-    resp.headers["Cache-Control"] = "public, max-age=300"
+    resp.headers["Cache-Control"] = "public, max-age=60"
     resp.set_etag(str(int(t.stat().st_mtime)))
     return resp
 
