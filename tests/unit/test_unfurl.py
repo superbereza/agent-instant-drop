@@ -141,3 +141,57 @@ def test_crawler_keys_have_reserved_budget_past_cap(drop_home, monkeypatch):
 def test_load_tally_drops_malformed_entries(drop_home):
     unfurl.tally_path().write_text('{"ok": {"count": 1, "crawler": false}, "bad": 5}')
     assert set(unfurl.load_tally()) == {"ok"}
+
+
+# --- Follow-ups from the v2.22.0 review (shipped as v2.22.1) ---
+
+@pytest.mark.parametrize("ua", [
+    "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
+    "Mozilla/5.0 (compatible; bingbot/2.0; +http://www.bing.com/bingbot.htm)",
+    "Mozilla/5.0 (compatible; Applebot/0.1; +http://www.apple.com/go/applebot)",
+])
+def test_is_crawler_rejects_search_indexers(ua):
+    # Search indexers must get the real page (indexable content), NOT the tiny
+    # og stub — the og card is for chat/social link-preview crawlers only.
+    assert unfurl.is_crawler(ua) is False
+
+
+def test_load_tally_coerces_corrupt_count(drop_home):
+    # A hand-edited/corrupted tally (non-numeric count) must not crash the
+    # `drop unfurl` consumer: load_tally coerces count to int at the source.
+    path = unfurl.tally_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({
+        "Weirdbot": {"count": "x", "crawler": True,
+                     "first_seen": "t", "last_seen": "t"},
+        "Goodbot": {"count": 3, "crawler": True,
+                    "first_seen": "t", "last_seen": "t"},
+    }), encoding="utf-8")
+    data = unfurl.load_tally()
+    assert isinstance(data["Weirdbot"]["count"], int)
+    assert data["Weirdbot"]["count"] == 0       # unparseable → 0
+    assert data["Goodbot"]["count"] == 3         # good value preserved
+    # The CLI sort key / print path must not raise on this tally.
+    sorted(data.items(), key=lambda kv: (-int(kv[1].get("count", 0)), kv[0]))
+
+
+def test_flush_does_not_hold_lock_during_disk_write(drop_home, monkeypatch):
+    # The disk write (read + serialize + os.replace of the whole file) must NOT
+    # happen while holding _lock, or every concurrent request to a public page
+    # blocks behind it. Spy: if _lock is free during the write, I/O is off-lock.
+    import time
+    monkeypatch.setattr(unfurl, "_last_flush", time.monotonic())  # no auto-flush
+    unfurl.record_ua("TelegramBot", True)  # leaves a pending count for flush()
+    seen = {}
+    orig = unfurl._write_atomic
+
+    def spy(path, data):
+        got = unfurl._lock.acquire(blocking=False)
+        seen["lock_free"] = got
+        if got:
+            unfurl._lock.release()
+        return orig(path, data)
+
+    monkeypatch.setattr(unfurl, "_write_atomic", spy)
+    unfurl.flush()
+    assert seen.get("lock_free") is True
