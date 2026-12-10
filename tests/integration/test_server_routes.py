@@ -601,6 +601,31 @@ def test_gallery_img_falls_back_to_iframe_on_render_failure(client, drop_home, t
     assert "data-fallback=" in body and "iframe" in body.lower()
 
 
+def test_thumb_serves_cached_png_without_browser(client, drop_home, tmp_path, monkeypatch):
+    # A thumb cached while a browser existed must still be served after the browser
+    # is gone (disk-cleanup wipes it) — don't 404 a PNG that sits on disk.
+    from drop import thumbs
+    monkeypatch.setattr(thumbs, "find_browser", lambda: None)  # browser gone
+    _mk_static(drop_home, tmp_path, "cachedhtml", is_public=True)  # HTML page, not a doc file
+    tp = thumbs.thumb_path("cachedhtml")
+    tp.parent.mkdir(parents=True, exist_ok=True)
+    _write_png(tp)
+    r = client.get("/_thumb/cachedhtml")
+    assert r.status_code == 200 and r.data[:8] == _PNG_MAGIC
+
+
+def test_gallery_uses_img_when_cached_thumb_exists_without_browser(client, drop_home, tmp_path, monkeypatch):
+    from drop import thumbs
+    monkeypatch.setattr(thumbs, "find_browser", lambda: None)
+    _mk_static(drop_home, tmp_path, "cachedgal", is_public=True)  # HTML page
+    tp = thumbs.thumb_path("cachedgal")
+    tp.parent.mkdir(parents=True, exist_ok=True)
+    _write_png(tp)
+    (Path(drop_home) / "gallery.on").write_text("on\n")
+    body = client.get("/?view=preview").get_data(as_text=True)
+    assert "/_thumb/cachedgal" in body  # <img>, not the live-iframe fallback
+
+
 def test_thumb_served_when_requested_by_name(client, drop_home, tmp_path):
     # /_thumb must key the cached file off the resolved page id, not the raw URL
     # token — a request by page name still finds the thumb it rendered.

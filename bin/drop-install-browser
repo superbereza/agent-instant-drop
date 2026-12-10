@@ -8,10 +8,15 @@
 # `chromium-headless-shell` build (cleaner than apt/snap on modern Ubuntu) but
 # drop drives it directly by subprocess — no Playwright Python dependency.
 #
-# Needs: node/npx (for the one-time download) and, for system libs,
-# `playwright install-deps` which uses sudo. After install, drop finds the
-# binary automatically (~/.cache/ms-playwright). Point drop elsewhere with
+# The browser is installed into a drop-owned dir ($DROP_HOME/ms-playwright,
+# default ~/.drop/ms-playwright), NOT ~/.cache/ms-playwright: the cache dir is
+# treated as a regenerable browser cache and gets wiped by housekeeping (e.g.
+# disk-cleanup on dev-server-india), which would silently break HTML thumbnails.
+# drop finds the binary there automatically. Point drop at a specific binary with
 # DROP_CHROMIUM=/path/to/chrome.
+#
+# Needs: node/npx (for the one-time download) and, for system libs,
+# `playwright install-deps` which uses sudo.
 set -euo pipefail
 
 if ! command -v npx >/dev/null 2>&1; then
@@ -20,7 +25,11 @@ if ! command -v npx >/dev/null 2>&1; then
     exit 1
 fi
 
-echo "Installing chromium-headless-shell via Playwright (one-time download)…"
+DROP_HOME=${DROP_HOME:-$HOME/.drop}
+export PLAYWRIGHT_BROWSERS_PATH="$DROP_HOME/ms-playwright"
+mkdir -p "$PLAYWRIGHT_BROWSERS_PATH"
+
+echo "Installing chromium-headless-shell via Playwright into $PLAYWRIGHT_BROWSERS_PATH …"
 npx --yes playwright install chromium-headless-shell
 
 echo "Installing system libraries (needs sudo)…"
@@ -33,14 +42,14 @@ else
 fi
 
 # Report what drop will find.
-shell=$(find "$HOME/.cache/ms-playwright" -type f \
+shell=$(find "$PLAYWRIGHT_BROWSERS_PATH" -type f \
     \( -name chrome-headless-shell -o -name headless_shell -o -name chrome \) \
     2>/dev/null | head -n1 || true)
 if [ -n "$shell" ]; then
     echo "Done. drop will use: $shell"
     echo "Rebuild previews now with: drop gallery warm"
 else
-    echo "Install finished but no binary was found under ~/.cache/ms-playwright." >&2
+    echo "Install finished but no binary was found under $PLAYWRIGHT_BROWSERS_PATH." >&2
     echo "  Set DROP_CHROMIUM to your chromium path if drop can't find one." >&2
     exit 1
 fi

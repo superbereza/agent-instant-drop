@@ -251,7 +251,7 @@ def _list_items(pages) -> str:
     return "<ul>" + "".join(items) + "</ul>"
 
 
-def _render_gallery(pages, view: str, sort: str = "desc") -> str:
+def _render_gallery(pages, view: str, sort: str = "desc", extra_controls: str = "") -> str:
     """The `/` dashboard with a list/preview toggle. Preview = a grid of cards,
     each a lazy iframe of the real page (so it stays current) under a clickable
     title. Tailnet-only pages embed fine here (dashboard is served on the same
@@ -263,7 +263,7 @@ def _render_gallery(pages, view: str, sort: str = "desc") -> str:
         cls = ' class="on"' if v == view else ""
         return f'<a href="?sort={sort}&view={v}"{cls}>{text}</a>'
     view_ctl = f'<div class="seg">{vlink("preview", "Preview")}{vlink("list", "List")}</div>'
-    controls = _sort_control(sort, view) + view_ctl
+    controls = _sort_control(sort, view) + view_ctl + extra_controls
     if not pages:
         body = "<p>No pages published.</p>"
     elif view == "list":
@@ -277,7 +277,7 @@ def _render_gallery(pages, view: str, sort: str = "desc") -> str:
             trigger = _card_ctls(pid, page.type == "static")
             iframe = (f'<iframe src="{html.escape(url)}" loading="lazy" '
                       'sandbox="allow-scripts allow-same-origin" scrolling="no" tabindex="-1"></iframe>')
-            if thumbs.can_thumb(page):
+            if thumbs.thumbable_for_display(page):
                 # Static thumbnail; if the render later fails (404 on /_thumb)
                 # onerror swaps in the live iframe so no broken image shows.
                 media = (f'<img class="thumb-img" src="/_thumb/{html.escape(pid)}" '
@@ -399,17 +399,19 @@ def _dashboard_ok():
     trigger; over the tunnel its management calls still fail closed."""
     sort = "asc" if request.args.get("sort") == "asc" else "desc"
     pages = _sorted_pages(storage.list_pages(), sort)
+    # The OTP enroll control is a management surface → tailnet + management only
+    # (its /_index-otp calls 404 over the tunnel, so never render it there). It
+    # sits inline in the header controls row, beside the sort/view toggles.
+    otp_ctl = (_otp_control() if not _request_is_external() and _management_allowed()
+               else "")
     if _gallery_enabled():
-        body = _render_gallery(pages, request.args.get("view", "preview"), sort)
+        body = _render_gallery(pages, request.args.get("view", "preview"), sort,
+                               extra_controls=otp_ctl)
     else:
         body = _INDEX_TEMPLATE.format(
-            controls=_sort_control(sort, None),
+            controls=_sort_control(sort, None) + otp_ctl,
             listing=_list_items(pages) if pages else "<p>No pages published.</p>")
     body = body + _SHARE_ASSET
-    # The OTP enroll control is a management surface → tailnet + management only
-    # (its /_index-otp calls 404 over the tunnel, so never render it there).
-    if not _request_is_external() and _management_allowed():
-        body = body + _otp_control()
     resp = make_response(body, 200)
     resp.headers["Cache-Control"] = "no-store"
     return resp
@@ -817,12 +819,14 @@ def thumb(page_id: str):
     if _request_is_external() and not otp.cookie_ok(request.cookies.get("drop_otp")):
         abort(404)
     page = storage.get_page(page_id)
-    if page is None or not thumbs.can_thumb(page):
+    if page is None:
         abort(404)
-    if not thumbs.is_fresh(page):
-        if thumbs.render(page, f"http://127.0.0.1:{_server_port()}") is None:
-            abort(404)
     t = thumbs.thumb_path(page.page_id)  # resolved id, not the raw URL token
+    # Render a fresh thumb when we can; otherwise fall through to a cached PNG if
+    # one exists (a thumb built earlier survives the browser vanishing — disk-cleanup
+    # wipes the Playwright cache but ~/.drop/thumbs stays). 404 only when neither.
+    if not thumbs.is_fresh(page) and thumbs.can_thumb(page):
+        thumbs.render(page, f"http://127.0.0.1:{_server_port()}")
     if not t.exists():
         abort(404)
     resp = send_file(str(t), mimetype="image/png")
