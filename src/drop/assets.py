@@ -501,3 +501,32 @@ _OTP_EXTRA = (
     '   <input id="code" type="text" name="code" placeholder="000000" inputmode="numeric"\n'
     '          autocomplete="one-time-code" pattern="[0-9 ]*" maxlength="9">'
 )
+
+# Link-preview (unfurl) card served to known crawler UAs on a public page over
+# the public tunnel. Values are pre-escaped by the caller; {image_meta} is empty
+# when the page has no thumbnail. No redirect: bots that follow one would skip
+# the card. The body is a courtesy for a human who happens to send a bot UA.
+_OG_PAGE = """\
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<title>{title}</title>
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="drop">
+<meta property="og:title" content="{title}">
+<meta property="og:description" content="{description}">
+<meta property="og:url" content="{url}">
+{image_meta}<meta name="twitter:card" content="{twitter_card}">
+<meta name="twitter:title" content="{title}">
+<meta name="twitter:description" content="{description}">
+</head><body>
+<h1>{title}</h1>
+<p>{description}</p>
+<p><a href="{url}">Open</a></p>
+</body></html>
+"""
+
+_OG_IMAGE_META = """\
+<meta property="og:image" content="{image}">
+<meta name="twitter:image" content="{image}">
+"""
