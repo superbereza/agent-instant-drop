@@ -41,3 +41,17 @@ STATIC_PASSWORD_LENGTH = 16
 RL_PER_IP_MAX = 5        # attempts per (remote_addr, page) per window
 RL_GLOBAL_MAX = 30       # attempts per page per window, regardless of source IP
 RL_WINDOW_SEC = 60
+
+# Master-TOTP guess limits — far stricter than page passwords: the 6-digit code
+# space is only 10^6, so a loose global budget is brute-forceable in days. A
+# small global cap over a long window makes that infeasible (an attacker can
+# grief the EXTERNAL OTP path, but the owner always has the tailnet dashboard).
+RL_OTP_GLOBAL_MAX = 10   # code attempts across all sources per OTP window
+RL_OTP_WINDOW_SEC = 300  # 5 minutes
+
+# Signed-cookie lifetimes, checked SERVER-side (not just the browser max_age),
+# so a stolen/guessed cookie stops working after this even if the client keeps it.
+OTP_COOKIE_TTL_SEC = 7 * 24 * 3600   # owner (master-TOTP) cookie: 7 days
+PAGE_COOKIE_TTL_SEC = 15 * 60        # per-page password cookie: 15 minutes
+INDEX_COOKIE_TTL_SEC = 15 * 60       # dashboard password cookie: 15 minutes
+OTP_PENDING_TTL_SEC = 10 * 60        # unconfirmed TOTP enrollment: expires in 10 min

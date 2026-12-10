@@ -91,7 +91,7 @@ def test_pdf_view_requires_auth_cookie_over_tunnel(client, drop_home, tmp_path):
     raw = client.get("/p/sec/?raw=1")
     assert raw.status_code == 200 and raw.data == _PDF_BYTES
     # Over the tunnel with the cookie: served.
-    client.set_cookie("drop_auth_sec", auth.hash_password("pw"))
+    client.set_cookie("drop_auth_sec", auth.sign_cookie("page", f"sec:{auth.hash_password('pw')}"))
     ok = client.get("/p/sec/", headers=_TUNNEL_HDR)
     assert ok.status_code == 200
     assert ok.headers["Content-Type"].startswith("application/pdf")

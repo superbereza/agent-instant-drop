@@ -158,3 +158,15 @@ def test_qr_svg_and_ascii(drop_home):
     uri = otp.provisioning_uri(s, "drop (host)")
     assert "<svg" in otp.qr_svg(uri)
     assert otp.qr_ascii(uri).strip()
+
+
+def test_pending_enroll_expires(drop_home):
+    import os
+    from drop import config
+    s = otp.begin_enroll()
+    assert otp.read_pending() == s
+    f = otp._pending_file()
+    old = time.time() - config.OTP_PENDING_TTL_SEC - 5
+    os.utime(f, (old, old))
+    assert otp.read_pending() is None            # expired → treated as absent
+    assert otp.begin_enroll() != s               # a fresh secret is minted

@@ -24,7 +24,8 @@ import markdown
 from flask import Flask, Response, abort, g, make_response, request, send_file
 
 from . import config, storage, otp, thumbs, unfurl
-from .auth import RateLimiter, verify_password, hash_password, generate_password
+from .auth import (RateLimiter, verify_password, hash_password,
+                   generate_password, sign_cookie, verify_cookie)
 from .manifest import iter_published, load_manifest, safe_path
 from .assets import (
     _INDEX_TEMPLATE,
@@ -61,6 +62,10 @@ app = Flask(__name__)
 #                     from a client-controlled header (X-Forwarded-For spoofing).
 _ip_limiter = RateLimiter(max_attempts=config.RL_PER_IP_MAX, window_sec=config.RL_WINDOW_SEC)
 _global_limiter = RateLimiter(max_attempts=config.RL_GLOBAL_MAX, window_sec=config.RL_WINDOW_SEC)
+# Master-TOTP guesses get their own far-stricter global bucket — the 10^6 code
+# space is brute-forceable under the page-password budget (30/min ≈ 50% in 5d).
+_otp_limiter = RateLimiter(max_attempts=config.RL_OTP_GLOBAL_MAX,
+                           window_sec=config.RL_OTP_WINDOW_SEC)
 
 
 def _client_ip() -> str:
@@ -100,6 +105,28 @@ def _rate_ok(ip: str, page_key: str) -> bool:
     if not _ip_limiter.check_and_record(ip, page_key):
         return False
     return True
+
+
+def _otp_rate_ok(ip: str) -> bool:
+    """Rate gate for master-TOTP code guesses: the strict global OTP bucket AND
+    the per-IP bucket. Used everywhere a `code` is checked."""
+    if not _otp_limiter.check_and_record("*", "__otp__"):
+        return False
+    if not _ip_limiter.check_and_record(ip, "__otp__"):
+        return False
+    return True
+
+
+def _cookie_secure() -> bool:
+    """Set the Secure flag on auth cookies in production (drop's real ingresses
+    — tailscale serve and the Cloudflare tunnel — are HTTPS). Off under the test
+    client, which speaks plain HTTP."""
+    return not app.config.get("TESTING", False)
+
+
+def _set_auth_cookie(resp, name: str, value: str, max_age: int) -> None:
+    resp.set_cookie(name, value, max_age=max_age, httponly=True,
+                    samesite="Lax", secure=_cookie_secure())
 
 
 def _index_hash_file() -> Path:
@@ -353,7 +380,7 @@ def _dashboard_response():
         if not otp.is_enabled():
             abort(404)
         if request.method == "POST":
-            if not _rate_ok(_client_ip(), "__otp__"):
+            if not _otp_rate_ok(_client_ip()):
                 return make_response(_otp_form("Too many tries. Wait a minute and try again."), 429)
             if not otp.verify(request.form.get("code", "")):
                 resp = make_response(_otp_form("That code didn't work. Try again."), 401)
@@ -361,8 +388,8 @@ def _dashboard_response():
                 return resp
             resp = make_response("", 303)
             resp.headers["Location"] = request.path
-            resp.set_cookie("drop_otp", otp.cookie_token(otp.read_secret()),
-                            max_age=7 * 24 * 3600, httponly=True, samesite="Lax")
+            _set_auth_cookie(resp, "drop_otp", otp.cookie_token(otp.read_secret()),
+                             config.OTP_COOKIE_TTL_SEC)
             return resp
         if not otp.cookie_ok(request.cookies.get("drop_otp")):
             resp = make_response(_otp_form(), 401)
@@ -385,11 +412,14 @@ def _dashboard_response():
             return resp
         resp = make_response("", 303)
         resp.headers["Location"] = request.path
-        resp.set_cookie("drop_index_auth", index_hash, max_age=15 * 60,
-                        httponly=True, samesite="Lax")
+        _set_auth_cookie(resp, "drop_index_auth",
+                         sign_cookie("index", index_hash),
+                         config.INDEX_COOKIE_TTL_SEC)
         return resp
 
-    if index_hash and request.cookies.get("drop_index_auth") != index_hash:
+    if index_hash and not verify_cookie("index", index_hash,
+                                        request.cookies.get("drop_index_auth"),
+                                        config.INDEX_COOKIE_TTL_SEC):
         resp = make_response(_login_form(), 401)
         resp.headers["Cache-Control"] = "no-store"
         return resp
@@ -460,7 +490,8 @@ def _management_allowed() -> bool:
     h = _read_index_hash()
     if not h:
         return True
-    return request.cookies.get("drop_index_auth") == h
+    return verify_cookie("index", h, request.cookies.get("drop_index_auth"),
+                         config.INDEX_COOKIE_TTL_SEC)
 
 
 def _external_base() -> str | None:
@@ -571,6 +602,16 @@ def index_otp_endpoint():
     data = request.get_json(silent=True) or {}
     action = data.get("action", "")
     if action == "off":
+        # Disabling must prove ownership with a current code: otherwise JS on a
+        # published page (same origin) or the /_og chromium render could silently
+        # turn the master TOTP off — and, since confirm_enroll refuses while a
+        # secret is active, turning it off is the only way to then re-enroll a
+        # hijacker's secret. Gating `off` closes both.
+        if otp.is_enabled():
+            if not _otp_rate_ok(_client_ip()):
+                return make_response({"enabled": True, "error": "rate_limited"}, 429)
+            if not otp.verify(data.get("code", "")):
+                return make_response({"enabled": True, "error": "bad_code"}, 200)
         otp.disable()
         return make_response({"enabled": False}, 200)
     if action == "begin":
@@ -697,7 +738,9 @@ def _gate_page(page, page_id: str):
     owner", opens any shared page)."""
     _abort_if_tunnel_hidden(page)
     if page.password_hash and _request_is_external():
-        if (request.cookies.get(f"drop_auth_{page_id}") != page.password_hash
+        if (not verify_cookie("page", f"{page_id}:{page.password_hash}",
+                              request.cookies.get(f"drop_auth_{page_id}"),
+                              config.PAGE_COOKIE_TTL_SEC)
                 and not otp.cookie_ok(request.cookies.get("drop_otp"))):
             # 401, not 200: an unauthenticated GET must not look "healthy" to
             # uptime monitors / CDNs, and the login form must never be cached in
@@ -996,8 +1039,9 @@ def auth_page(page_id: str, filepath: str):
         # Success — set the page cookie and redirect to GET.
         resp = make_response("", 303)
         resp.headers["Location"] = request.path
-        resp.set_cookie(f"drop_auth_{page_id}", page.password_hash,
-                        max_age=15 * 60, httponly=True, samesite="Lax")
+        _set_auth_cookie(resp, f"drop_auth_{page_id}",
+                         sign_cookie("page", f"{page_id}:{page.password_hash}"),
+                         config.PAGE_COOKIE_TTL_SEC)
         return resp
 
     # Owner-bypass: when the master TOTP is enrolled, a valid code opens the
@@ -1011,14 +1055,14 @@ def auth_page(page_id: str, filepath: str):
     if otp.is_enabled() and code:
         # Master-code guesses share one bucket across all pages (key __otp__),
         # so the brute-force budget doesn't scale with the number of page IDs.
-        if not _rate_ok(_client_ip(), "__otp__"):
+        if not _otp_rate_ok(_client_ip()):
             return make_response(_login_form("Too many tries. Wait a minute and try again.",
                                              with_otp=True), 429)
         if otp.verify(code):
             resp = make_response("", 303)
             resp.headers["Location"] = request.path
-            resp.set_cookie("drop_otp", otp.cookie_token(otp.read_secret()),
-                            max_age=7 * 24 * 3600, httponly=True, samesite="Lax")
+            _set_auth_cookie(resp, "drop_otp", otp.cookie_token(otp.read_secret()),
+                             config.OTP_COOKIE_TTL_SEC)
             return resp
 
     return make_response(_login_form("That password didn't work. Try again.",

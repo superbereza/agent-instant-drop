@@ -6,20 +6,21 @@ a valid 6-digit code = "I'm the owner". Enrollment yields a 1Password-friendly
 `otpauth://` URI plus a QR (SVG for the dashboard, ANSI for the terminal).
 
 All TOTP crypto is delegated to `pyotp`; QR rendering to `segno`. Both are
-pure-Python. The owner cookie value is sha256(secret) (via auth.hash_password),
-so it cannot be forged without the secret and is invalidated the moment the
-secret changes or is removed.
+pure-Python. The owner cookie is a signed, time-stamped token (auth.sign_cookie,
+keyed by a per-instance server secret), so it expires server-side, can't be
+forged without that key, and is invalidated the moment the TOTP secret changes.
 """
 
 import io
 import os
-import secrets as _secrets
+import time
 from pathlib import Path
 
 import pyotp
 import segno
 
-from .auth import hash_password
+from . import config
+from .auth import sign_cookie, verify_cookie
 
 
 def _otp_file() -> Path:
@@ -73,11 +74,16 @@ def enable() -> str:
 
 
 def read_pending() -> str | None:
-    """The pending (not-yet-confirmed) enrollment secret, or None."""
+    """The pending (not-yet-confirmed) enrollment secret, or None. A pending
+    enrollment older than OTP_PENDING_TTL_SEC is expired — removed and treated
+    as absent, so an abandoned QR can't be confirmed days later."""
     f = _pending_file()
     if not f.exists():
         return None
     try:
+        if time.time() - f.stat().st_mtime > config.OTP_PENDING_TTL_SEC:
+            f.unlink(missing_ok=True)
+            return None
         s = f.read_text().strip()
     except OSError:
         return None
@@ -153,17 +159,21 @@ def provisioning_uri(secret: str, label: str) -> str:
 
 
 def cookie_token(secret: str) -> str:
-    """The owner-cookie value for a secret (sha256, not reversible)."""
-    return hash_password(secret)
+    """The owner-cookie value for a secret: a signed, time-stamped token (not a
+    bare hash), so it expires server-side and can't be forged from a leak of the
+    stored secret alone."""
+    return sign_cookie("otp", secret)
 
 
 def cookie_ok(cookie_value: str | None, secret: str | None = None) -> bool:
-    """Constant-time check that a `drop_otp` cookie matches the current secret."""
+    """True iff a `drop_otp` cookie is a valid, unexpired owner token for the
+    current secret. Constant-time; never raises (a non-ASCII/garbage cookie is
+    simply invalid, not a 500)."""
     if secret is None:
         secret = read_secret()
     if not secret or not cookie_value:
         return False
-    return _secrets.compare_digest(cookie_value, cookie_token(secret))
+    return verify_cookie("otp", secret, cookie_value, config.OTP_COOKIE_TTL_SEC)
 
 
 def qr_svg(data: str) -> str:

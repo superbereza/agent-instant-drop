@@ -103,7 +103,7 @@ def test_index_shows_name_not_page_id(client, drop_home, tmp_path):
         is_public=True,
     ))
     cookie = _enable_index(drop_home)
-    client.set_cookie("drop_index_auth", cookie)
+    client.set_cookie("drop_index_auth", auth.sign_cookie("index", cookie))
     r = client.get("/")
     assert r.status_code == 200
     body = r.data.decode()
@@ -125,7 +125,7 @@ def test_index_escapes_user_content(client, drop_home, tmp_path):
         is_public=True,
     ))
     cookie = _enable_index(drop_home)
-    client.set_cookie("drop_index_auth", cookie)
+    client.set_cookie("drop_index_auth", auth.sign_cookie("index", cookie))
     r = client.get("/")
     body = r.data.decode()
     # No raw <script>
@@ -462,8 +462,8 @@ def test_index_otp_confirm_bad_code_stays_disabled(client, drop_home):
 
 
 def test_index_otp_endpoint_disables(client, drop_home):
-    otp.enable()
-    r = client.post("/_index-otp", json={"action": "off"})
+    s = otp.enable()
+    r = client.post("/_index-otp", json={"action": "off", "code": pyotp.TOTP(s).now()})
     assert r.status_code == 200
     assert r.get_json()["enabled"] is False
     assert not otp.is_enabled()
@@ -666,7 +666,7 @@ def _enable_gallery(drop_home):
 def test_gallery_preview_grid(client, drop_home, tmp_path):
     _mk_static(drop_home, tmp_path, "galp1", is_public=True)
     _enable_gallery(drop_home)
-    client.set_cookie("drop_index_auth", _enable_index(drop_home))
+    client.set_cookie("drop_index_auth", auth.sign_cookie("index", _enable_index(drop_home)))
     body = client.get("/").data.decode()
     assert 'class="grid"' in body     # preview is the default view (grid, not <ul>)
     assert "/p/galp1/" in body
@@ -676,7 +676,7 @@ def test_gallery_preview_grid(client, drop_home, tmp_path):
 def test_gallery_list_view(client, drop_home, tmp_path):
     _mk_static(drop_home, tmp_path, "galp2", is_public=True)
     _enable_gallery(drop_home)
-    client.set_cookie("drop_index_auth", _enable_index(drop_home))
+    client.set_cookie("drop_index_auth", auth.sign_cookie("index", _enable_index(drop_home)))
     body = client.get("/?view=list").data.decode()
     assert "<iframe" not in body
     assert "<ul>" in body and "/p/galp2/" in body
@@ -807,7 +807,7 @@ def test_share_control_gated_by_index_password(client, drop_home, tmp_path):
     assert "← drop" in body                       # nav bar stays
     assert "data-share-trigger" not in body       # but no Share management
     assert "drop-share-asset" not in body
-    client.set_cookie("drop_index_auth", h)
+    client.set_cookie("drop_index_auth", auth.sign_cookie("index", h))
     body2 = client.get("/p/shgate/pg/").data.decode()
     assert 'data-share-trigger="shgate"' in body2  # with the index cookie, present
 
@@ -1011,3 +1011,15 @@ def test_http_requires_exact_page_id_not_prefix_or_name(client, drop_home, tmp_p
     assert client.get("/p/report/", headers=ext).status_code == 404     # name
     # /_download of a prefix must also 404 (same enumeration vector)
     assert client.get("/_download/abcdefgh", headers=ext).status_code == 404
+
+
+def test_index_otp_off_requires_code_when_enabled(client, drop_home):
+    # #4a: turning the master TOTP off must prove ownership with a current code,
+    # so page JS / the /_og render can't silently disable (or clear→re-enroll) it.
+    s = otp.enable()
+    r = client.post("/_index-otp", json={"action": "off"})
+    assert r.json["enabled"] is True and otp.is_enabled()          # no code → refused
+    client.post("/_index-otp", json={"action": "off", "code": "000000"})
+    assert otp.is_enabled()                                         # wrong code → refused
+    r = client.post("/_index-otp", json={"action": "off", "code": pyotp.TOTP(s).now()})
+    assert r.json["enabled"] is False and not otp.is_enabled()      # right code → disabled

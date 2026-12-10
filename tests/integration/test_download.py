@@ -98,6 +98,6 @@ def test_download_password_page_gated_over_tunnel_only(client, drop_home, tmp_pa
     assert r.status_code == 200 and b"hello" in r.data
     # Over the tunnel: 401 without the cookie, 200 with it.
     assert client.get("/_download/p1", headers=_TUNNEL_HDR).status_code == 401
-    client.set_cookie("drop_auth_p1", auth.hash_password("pw"))
+    client.set_cookie("drop_auth_p1", auth.sign_cookie("page", f"p1:{auth.hash_password('pw')}"))
     r = client.get("/_download/p1", headers=_TUNNEL_HDR)
     assert r.status_code == 200 and b"hello" in r.data
