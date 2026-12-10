@@ -53,10 +53,13 @@ def find_browser() -> str | None:
     if not found:
         cache = Path.home() / ".cache" / "ms-playwright"
         if cache.is_dir():
-            hits = sorted(cache.glob("chromium*/chrome-linux*/*"))
-            hits = [h for h in hits if h.is_file() and os.access(h, os.X_OK)
-                    and h.name in ("chrome", "headless_shell", "chromium",
-                                   "chrome-headless-shell")]
+            # Match both Playwright layouts: full chromium
+            # (chromium-N/chrome-linux/chrome) and the headless shell
+            # (chromium_headless_shell-N/chrome-headless-shell-linux64/
+            # chrome-headless-shell) that drop-install-browser installs.
+            names = ("chrome-headless-shell", "headless_shell", "chrome", "chromium")
+            hits = sorted(h for h in cache.rglob("*")
+                          if h.name in names and h.is_file() and os.access(h, os.X_OK))
             if hits:
                 found = str(hits[-1])
     if found:

@@ -92,6 +92,38 @@ def test_thumb_path_under_drop_home(drop_home):
     assert thumbs.thumb_path("abc").parent == drop_home / "thumbs"
 
 
+def test_find_browser_finds_headless_shell_cache(tmp_path, monkeypatch):
+    # drop-install-browser lays the binary out as ms-playwright/
+    # chromium_headless_shell-NNNN/chrome-headless-shell-linux64/chrome-headless-shell
+    # — a path the old chromium*/chrome-linux*/* glob did not match.
+    thumbs._browser_cache.clear()
+    monkeypatch.setattr(thumbs.Path, "home", staticmethod(lambda: tmp_path))
+    monkeypatch.setattr(thumbs.shutil, "which", lambda name: None)
+    monkeypatch.delenv("DROP_CHROMIUM", raising=False)
+    binpath = (tmp_path / ".cache" / "ms-playwright" / "chromium_headless_shell-1255"
+               / "chrome-headless-shell-linux64" / "chrome-headless-shell")
+    binpath.parent.mkdir(parents=True)
+    binpath.write_text("#!/bin/sh\n")
+    binpath.chmod(0o755)
+    assert thumbs.find_browser() == str(binpath)
+    thumbs._browser_cache.clear()
+
+
+def test_find_browser_finds_full_chromium_cache(tmp_path, monkeypatch):
+    # The full chromium package uses chromium-NNNN/chrome-linux/chrome.
+    thumbs._browser_cache.clear()
+    monkeypatch.setattr(thumbs.Path, "home", staticmethod(lambda: tmp_path))
+    monkeypatch.setattr(thumbs.shutil, "which", lambda name: None)
+    monkeypatch.delenv("DROP_CHROMIUM", raising=False)
+    binpath = (tmp_path / ".cache" / "ms-playwright" / "chromium-1148"
+               / "chrome-linux" / "chrome")
+    binpath.parent.mkdir(parents=True)
+    binpath.write_text("#!/bin/sh\n")
+    binpath.chmod(0o755)
+    assert thumbs.find_browser() == str(binpath)
+    thumbs._browser_cache.clear()
+
+
 def test_find_browser_rechecks_after_install(tmp_path, monkeypatch):
     # A negative lookup must NOT be cached: a long-lived server that started
     # before drop-install-browser must pick the browser up without a restart.
