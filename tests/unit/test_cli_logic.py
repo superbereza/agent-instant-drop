@@ -107,3 +107,33 @@ def test_cmd_unfurl_reset(drop_home, capsys):
     assert cli.cmd_unfurl(SimpleNamespace(reset=True)) == 0
     assert unfurl.load_tally() == {}
     assert "cleared" in capsys.readouterr().out.lower()
+
+
+# --- Security hardening #6, #17 (publish safety) ---
+
+def _add_args(path, **over):
+    d = dict(path=str(path), run=None, port=None, auth=None, public=False,
+             password=None, external=False, rewrite_host=False,
+             allow_side_door=False, new=False, base_url=None, allow_tmp=True,
+             name=None, desc=None, back_bar=True)
+    d.update(over)
+    return SimpleNamespace(**d)
+
+
+def test_empty_password_is_rejected(drop_home, tmp_path):
+    # #6: `--password ""` must error, not silently publish a state-B page whose
+    # blank password passes over the tunnel while the CLI says "tailnet-only".
+    f = tmp_path / "notes.html"
+    f.write_text("x")
+    assert cli.cmd_add(_add_args(f, password="")) != 0
+    assert storage.load_pages() == {}            # nothing published
+
+
+def test_republish_asking_external_on_tailnet_page_errors(drop_home, tmp_path):
+    # #17: re-adding the same source with --external must NOT hand back the
+    # existing tailnet-only link (404 over the tunnel). It errors and points at
+    # `drop update` / `--new`.
+    f = tmp_path / "r.html"
+    f.write_text("x")
+    assert cli.cmd_add(_add_args(f)) == 0                       # tailnet-only
+    assert cli.cmd_add(_add_args(f, external=True)) != 0        # mismatch → error

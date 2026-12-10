@@ -267,6 +267,15 @@ def cmd_add(args) -> int:
                     "(apps use --auth/--public)")
     if args.auth is not None and args.password is not None:
         return _err("cannot combine --auth (apps) with --password (static)")
+    # An explicit empty password would publish a state-B page whose blank
+    # password passes over the tunnel — while the CLI prints "tailnet-only".
+    if (not args.public and args.password is not None
+            and args.password is not True and not str(args.password).strip()):
+        return _err(
+            "--password cannot be empty",
+            hint="omit --password for a tailnet-only page, or pass a value "
+                 "(or a bare --password) for a generated one.",
+        )
     if getattr(args, 'rewrite_host', False):
         if not is_app:
             return _err("--rewrite-host only applies to apps")
@@ -293,6 +302,21 @@ def cmd_add(args) -> int:
         existing = storage.find_by_source(source, "static")
         if existing:
             pid, pg = existing
+            # Don't hand back the existing link when the caller asked for an
+            # exposure the page doesn't have (e.g. --external on a tailnet-only
+            # page) — that link 404s over the tunnel. Point at update / --new.
+            wants_public = args.public
+            wants_password = getattr(args, "external", False) or args.password is not None
+            if ((wants_public and not pg.is_public)
+                    or (wants_password and not pg.password_hash)):
+                return _err(
+                    f"{source} is already published as "
+                    f"{'public' if pg.is_public else 'tailnet-only'} "
+                    f"(page {pid[:8]}); its link won't change its exposure.",
+                    hint=f"Change it: 'drop update {pid[:8]} "
+                         f"{'--public' if wants_public else '--external'}'. "
+                         f"Or publish a separate page: 'drop add --new'.",
+                )
             base, _sh = _static_base_url(getattr(args, "base_url", None))
             suffix = f"/p/{pid}/{pg.name}/" if pg.name else f"/p/{pid}/"
             print(f"Already published (same source): {base}{suffix}")
