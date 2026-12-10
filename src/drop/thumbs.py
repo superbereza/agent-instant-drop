@@ -174,9 +174,12 @@ def _screenshot(url: str, out: Path) -> bool:
 
 
 def _page_url(base_url: str, page) -> str:
+    # `?_render=1` tells the server this load is an internal thumbnail render:
+    # it omits the owner back-bar/pills (so they don't appear in the public /_og
+    # image — finding #23) and is never treated as an owner/management request.
     base = base_url.rstrip("/")
-    return (f"{base}/p/{page.page_id}/{page.name}/" if page.name
-            else f"{base}/p/{page.page_id}/")
+    return (f"{base}/p/{page.page_id}/{page.name}/?_render=1" if page.name
+            else f"{base}/p/{page.page_id}/?_render=1")
 
 
 def render(page, base_url: str) -> Path | None:

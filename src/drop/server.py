@@ -117,6 +117,22 @@ def _otp_rate_ok(ip: str) -> bool:
     return True
 
 
+def _from_served_page() -> bool:
+    """True when this request was initiated by a served page (its Referer path
+    is `/p/<id>/…`). Management POSTs must come from the dashboard, not from page
+    content — this blocks a published page's JS, and the /_og chromium render of
+    it, from driving /_share or /_index-otp (same-origin though they are)."""
+    from urllib.parse import urlparse
+    ref = request.headers.get("Referer")
+    if ref:
+        try:
+            if (urlparse(ref).path or "").startswith("/p/"):
+                return True
+        except ValueError:
+            return True
+    return False
+
+
 def _cookie_secure() -> bool:
     """Set the Secure flag on auth cookies in production (drop's real ingresses
     — tailscale serve and the Cloudflare tunnel — are HTTPS). Off under the test
@@ -597,7 +613,7 @@ def index_otp_endpoint():
     """Enrol / disable the master TOTP from the tailnet dashboard. Management
     surface — tailnet-only (404 over the tunnel), gated by the index password
     when one is set."""
-    if _request_is_external() or not _management_allowed():
+    if _request_is_external() or not _management_allowed() or _from_served_page():
         abort(404)
     data = request.get_json(silent=True) or {}
     action = data.get("action", "")
@@ -639,7 +655,7 @@ def _otp_connect_url() -> str:
 
 @app.route("/_share/<page_id>", methods=["GET", "POST"])
 def share_endpoint(page_id: str):
-    if _request_is_external() or not _management_allowed():
+    if _request_is_external() or not _management_allowed() or _from_served_page():
         abort(404)
     page = storage.get_page_exact(page_id)
     if page is None or page.type != "static":
@@ -824,7 +840,8 @@ def serve_page(page_id: str, filepath: str):
         except OSError:
             abort(404)
         doc = _markdown_page(text, page.name or target.stem)
-        if getattr(page, "back_bar", True) and not _request_is_external():
+        if (getattr(page, "back_bar", True) and not _request_is_external()
+                and not request.args.get("_render")):
             doc = _inject_back_bar(doc, page_id, _management_allowed())
         resp = make_response(doc, 200)
         resp.headers["Content-Type"] = "text/html; charset=utf-8"
@@ -840,7 +857,7 @@ def serve_page(page_id: str, filepath: str):
     # that also hints the private dashboard exists — a shared-out page stays
     # clean.
     if (getattr(page, "back_bar", True) and mime == "text/html"
-            and not _request_is_external()):
+            and not _request_is_external() and not request.args.get("_render")):
         try:
             markup = target.read_text(encoding="utf-8", errors="replace")
         except OSError:

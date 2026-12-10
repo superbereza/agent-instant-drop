@@ -1023,3 +1023,33 @@ def test_index_otp_off_requires_code_when_enabled(client, drop_home):
     assert otp.is_enabled()                                         # wrong code → refused
     r = client.post("/_index-otp", json={"action": "off", "code": pyotp.TOTP(s).now()})
     assert r.json["enabled"] is False and not otp.is_enabled()      # right code → disabled
+
+
+def test_management_rejects_requests_from_served_page(client, drop_home, tmp_path):
+    # #4b: a served page's JS (Referer /p/<id>/…), incl. the /_og chromium
+    # render of it, must not be able to drive /_index-otp or /_share.
+    src = tmp_path / "s.html"
+    src.write_text("x")
+    storage.add_page(storage.Page(page_id="mgmtpage00000000", source=src,
+                                  type="static", is_public=True))
+    page_ref = {"Referer": "http://host/p/mgmtpage00000000/"}
+    assert client.post("/_index-otp", json={"action": "begin"},
+                       headers=page_ref).status_code == 404
+    assert client.post("/_share/mgmtpage00000000", json={"action": "unshare"},
+                       headers={"Referer": "http://h/p/mgmtpage00000000/x.html"}
+                       ).status_code == 404
+    # Dashboard-initiated (no /p/ Referer) still works.
+    assert client.post("/_index-otp", json={"action": "begin"}).status_code == 200
+
+
+def test_render_marker_omits_owner_pills(client, drop_home, tmp_path):
+    # #23: the public /_og render must not bake the owner back-bar/pills into the
+    # thumbnail. ?_render=1 (used only by the internal renderer) suppresses them.
+    src = tmp_path / "r.html"
+    src.write_text("<html><body>hi</body></html>")
+    storage.add_page(storage.Page(page_id="rendermark000000", source=src,
+                                  type="static", is_public=True))
+    normal = client.get("/p/rendermark000000/").get_data(as_text=True)
+    assert "ds-float" in normal                       # pills present normally
+    rendered = client.get("/p/rendermark000000/?_render=1").get_data(as_text=True)
+    assert "ds-float" not in rendered and "← drop" not in rendered
