@@ -1,6 +1,6 @@
 {
   "name": "drop",
-  "version": "2.20.2",
+  "version": "2.22.0",
   "type": "module",
   "main": ".opencode/plugins/drop.js"
 }

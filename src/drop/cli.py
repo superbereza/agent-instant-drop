@@ -681,6 +681,35 @@ def _tailnet_url(port: str | None) -> str | None:
     return first
 
 
+def cmd_unfurl(args) -> int:
+    """Show (or reset) the unique-UA tally of external requests to public pages.
+
+    Each row: request count, whether drop recognised it as a link-preview
+    crawler (and so served the og card), last seen, and the User-Agent. Use it
+    to spot preview bots missing from unfurl.CRAWLER_TOKENS.
+    """
+    from . import unfurl
+    if getattr(args, "reset", False):
+        unfurl.reset_tally()
+        print("UA tally cleared.")
+        return 0
+    data = unfurl.load_tally()
+    if not data:
+        print("No user-agents recorded yet (external requests to --public pages "
+              "are tallied here).")
+        return 0
+    rows = sorted(data.items(), key=lambda kv: (-int(kv[1].get("count", 0)), kv[0]))
+    width = 80
+    print(f"{'COUNT':>7}  {'CRAWLER':<7}  {'LAST SEEN':<25}  USER-AGENT")
+    for ua, e in rows:
+        shown = ua if len(ua) <= width else ua[:width - 1] + "…"
+        print(f"{int(e.get('count', 0)):>7}  {'yes' if e.get('crawler') else 'no':<7}  "
+              f"{e.get('last_seen', ''):<25}  {shown}")
+    print(f"\n{len(rows)} distinct user-agent(s). Crawler = served the link-preview "
+          f"card. Tally: {unfurl.tally_path()}")
+    return 0
+
+
 def cmd_status(args) -> int:
     base = _drop_base()
     pages = storage.list_pages()
@@ -1210,6 +1239,12 @@ def main() -> None:
     p_gallery.add_argument("--force", action="store_true",
                            help="warm: rebuild every thumbnail, even fresh ones.")
     p_gallery.set_defaults(func=cmd_gallery)
+
+    p_unfurl = sub.add_parser("unfurl",
+                              help="Show the UA tally of external hits on public "
+                                   "pages (link-preview tuning)")
+    p_unfurl.add_argument("--reset", action="store_true", help="Clear the tally.")
+    p_unfurl.set_defaults(func=cmd_unfurl)
 
     p_list = sub.add_parser("list", help="List published pages")
     p_list.add_argument("--all", "-a", action="store_true")

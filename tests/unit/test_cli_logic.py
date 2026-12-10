@@ -78,3 +78,32 @@ def test_probe_url_cf_edge_codes(monkeypatch):
         alive, detail = _probe_url("https://x.trycloudflare.com")
         assert alive is expected_alive, f"HTTP {code} → alive={alive}, want {expected_alive}"
         assert str(code) in detail
+
+
+# drop unfurl — UA tally view
+
+def test_cmd_unfurl_empty(drop_home, capsys):
+    assert cli.cmd_unfurl(SimpleNamespace(reset=False)) == 0
+    assert "No user-agents recorded" in capsys.readouterr().out
+
+
+def test_cmd_unfurl_table_sorted_by_count(drop_home, capsys):
+    from drop import unfurl
+    long_ua = "Mozilla/5.0 " + "z" * 200
+    unfurl.record_ua(long_ua, False)
+    for _ in range(3):
+        unfurl.record_ua("TelegramBot (like TwitterBot)", True)
+    assert cli.cmd_unfurl(SimpleNamespace(reset=False)) == 0
+    out = capsys.readouterr().out
+    lines = [l for l in out.splitlines() if "TelegramBot" in l or "Mozilla" in l]
+    assert "TelegramBot" in lines[0] and "yes" in lines[0] and " 3 " in f" {lines[0]} "
+    assert "Mozilla" in lines[1] and "no" in lines[1]
+    assert "z" * 200 not in out and "…" in lines[1]
+
+
+def test_cmd_unfurl_reset(drop_home, capsys):
+    from drop import unfurl
+    unfurl.record_ua("TelegramBot", True)
+    assert cli.cmd_unfurl(SimpleNamespace(reset=True)) == 0
+    assert unfurl.load_tally() == {}
+    assert "cleared" in capsys.readouterr().out.lower()

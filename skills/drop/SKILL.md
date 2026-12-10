@@ -94,6 +94,7 @@ drop stop api
 | `drop gallery [on\|off\|status\|warm]` | Toggle the dashboard **preview gallery** — a grid of thumbnail previews of every shared link with a list/preview toggle. Off by default. `warm` (re)builds the thumbnail cache (`--force` rebuilds all). |
 | `drop-install-browser` | Install a headless chromium (Playwright's `chromium-headless-shell`) so HTML pages/decks/folders/apps get static thumbnails too. Image & PDF thumbnails need no browser. |
 | `drop index-otp [--on\|--off]` | Enrol/disable a **master TOTP**. `--on` prints a QR + `otpauth://` string (1Password / Google Authenticator) and opens the dashboard over the tunnel behind a 6-digit code; a valid code also opens **any** shared page (owner-bypass). `--off` disables; no flag prints state. Also toggled from the tailnet dashboard's **External access (OTP)** control. |
+| `drop unfurl [--reset]` | Show the **UA tally** of external hits on `--public` pages (count · recognised crawler? · last seen · User-Agent) — use it to spot link-preview bots drop doesn't know yet. `--reset` clears it. See **Link-preview cards** below. |
 | `drop tunnel claim [--name L] [--zone Z]` | **Claim a magic stable domain** for this machine (`<adjective>-drop.<zone>` + named tunnel + service + pin) in one go; `drop tunnel release` tears it all down (incl. DNS). See **Stable external domain** below. |
 | `drop tunnel url [URL] [--clear]` | Pin a managed external base **by hand** (when a tunnel is managed some other way); no args shows it, `--clear` reverts to quick tunnels. |
 
@@ -178,6 +179,21 @@ your tailnet); `--clear` returns to free tailnet enumeration.
   endpoint: a single-file page downloads as that file; a folder page downloads as a `.zip`
   of its published files; apps have no download. Same access gate as the page itself
   (tailnet-only pages 404 over the tunnel; a password page needs its cookie).
+
+## Link-preview cards (unfurl)
+
+A **`--public`** page (no password) pasted into Telegram, Slack, Discord, WhatsApp,
+X/Twitter, LinkedIn, iMessage, … **unfurls into a card**: title = the page's name (or
+id), description = `--desc` (else "Shared with drop"), image = its gallery thumbnail.
+drop recognises known preview crawlers by User-Agent and, **over the public tunnel
+only, at the page root only**, hands them a tiny `og:*` / `twitter:*` document; every
+human still gets the real bytes, untouched. The image is served at the public
+`/_og/<id>.png` (public pages only — password / tailnet-only pages 404 there and never
+get a card). A page with no thumbnail (e.g. HTML on a host with no browser) still gets
+a title + description card. Every external request to a public page is tallied by
+User-Agent in `~/.drop/unfurl_ua.json` — `drop unfurl` shows it (bots drop doesn't
+recognise show `CRAWLER no`; add their token to `unfurl.CRAWLER_TOKENS`). Password
+pages and apps don't unfurl.
 
 > **Before you hand a link to your human:** the URL `drop add` prints is the *resolved
 > public base*. If it's a `127.0.0.1` loopback (drop couldn't determine a shareable
