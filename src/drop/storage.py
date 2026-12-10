@@ -149,6 +149,13 @@ def get_page(identifier: str) -> Page | None:
     return None
 
 
+def get_page_exact(page_id: str) -> Page | None:
+    """Get strictly by exact page_id (no prefix, no name). HTTP routes MUST use
+    this: the 16-char id is the capability, and prefix/name matching would let a
+    request enumerate every page. Prefix/name matching stays CLI-only."""
+    return load_pages().get(page_id)
+
+
 def matching_page_ids(identifier: str) -> list[str]:
     """All page_ids an identifier could refer to (exact id > prefix > name).
 

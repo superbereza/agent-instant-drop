@@ -646,15 +646,15 @@ def test_gallery_uses_img_when_cached_thumb_exists_without_browser(client, drop_
     assert "/_thumb/cachedgal" in body  # <img>, not the live-iframe fallback
 
 
-def test_thumb_served_when_requested_by_name(client, drop_home, tmp_path):
-    # /_thumb must key the cached file off the resolved page id, not the raw URL
-    # token — a request by page name still finds the thumb it rendered.
+def test_thumb_requires_exact_id_not_name(client, drop_home, tmp_path):
+    # #2: /_thumb matches the exact page_id only (the dashboard always builds
+    # /_thumb/<page_id>). A by-name match would be an enumeration vector.
     img = tmp_path / "p.png"
     _write_png(img)
     storage.add_page(storage.Page(page_id="thumbid", source=img, type="static",
                                   name="prettyname", is_public=True))
-    r = client.get("/_thumb/prettyname")
-    assert r.status_code == 200 and r.data[:8] == _PNG_MAGIC
+    assert client.get("/_thumb/thumbid").data[:8] == _PNG_MAGIC   # exact id → served
+    assert client.get("/_thumb/prettyname").status_code == 404    # name → not resolved
 
 
 # ---- Gallery (drop gallery on) ----
@@ -992,3 +992,22 @@ def test_md_inside_folder_renders(client, drop_home, tmp_path):
     storage.add_page(storage.Page(page_id="fold", source=d, type="static", name="site"))
     body = client.get("/p/fold/site/doc.md").get_data(as_text=True)
     assert "<h1>Sub</h1>" in body
+
+
+# --- Security hardening (Fable review → v2.23.0) ---
+
+def test_http_requires_exact_page_id_not_prefix_or_name(client, drop_home, tmp_path):
+    # #2: the 16-char page_id is the secret. HTTP routes must match it EXACTLY —
+    # a unique-prefix or name match would let the tunnel enumerate every page.
+    src = tmp_path / "report.html"
+    src.write_text("<h1>secret-body</h1>")
+    storage.add_page(storage.Page(
+        page_id="abcdefgh12345678", source=src, type="static",
+        name="report", is_public=True,   # state C: public, servable over tunnel
+    ))
+    ext = {"CF-Ray": "x", "CF-Connecting-IP": "1.2.3.4"}
+    assert client.get("/p/abcdefgh12345678/", headers=ext).status_code == 200
+    assert client.get("/p/a/", headers=ext).status_code == 404          # prefix
+    assert client.get("/p/report/", headers=ext).status_code == 404     # name
+    # /_download of a prefix must also 404 (same enumeration vector)
+    assert client.get("/_download/abcdefgh", headers=ext).status_code == 404

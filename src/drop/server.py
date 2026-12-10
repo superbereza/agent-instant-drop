@@ -600,7 +600,7 @@ def _otp_connect_url() -> str:
 def share_endpoint(page_id: str):
     if _request_is_external() or not _management_allowed():
         abort(404)
-    page = storage.get_page(page_id)
+    page = storage.get_page_exact(page_id)
     if page is None or page.type != "static":
         abort(404)
 
@@ -721,7 +721,7 @@ def _vary_on_ua(resp):
 @app.route("/p/<page_id>/", defaults={"filepath": ""})
 @app.route("/p/<page_id>/<path:filepath>")
 def serve_page(page_id: str, filepath: str):
-    page = storage.get_page(page_id)
+    page = storage.get_page_exact(page_id)
     if page is None or page.type != "static":
         abort(404)
 
@@ -839,7 +839,7 @@ def _zip_folder(page) -> bytes:
 def download_page(page_id: str):
     """Download a page's bytes: a single file as an attachment, a folder as a
     .zip. Same access gate as serve_page; apps have no download (404)."""
-    page = storage.get_page(page_id)
+    page = storage.get_page_exact(page_id)
     if page is None or page.type != "static":
         abort(404)
     # Same read-access gate as serve_page.
@@ -867,7 +867,7 @@ def thumb(page_id: str):
     can't be produced (the gallery then shows the live iframe)."""
     if _request_is_external() and not otp.cookie_ok(request.cookies.get("drop_otp")):
         abort(404)
-    page = storage.get_page(page_id)
+    page = storage.get_page_exact(page_id)
     if page is None:
         abort(404)
     t = thumbs.thumb_path(page.page_id)  # resolved id, not the raw URL token
@@ -963,7 +963,7 @@ def og_image(page_id: str):
     """Public preview image for link-preview cards. Unlike /_thumb there is no
     OTP gate — but it serves ONLY public (state C) static pages; any other page
     404s on tailnet and tunnel alike, so a private page's thumb never leaks."""
-    page = storage.get_page(page_id)
+    page = storage.get_page_exact(page_id)
     if page is None or page.type != "static" or _page_state(page) != "C":
         abort(404)
     t = thumbs.thumb_path(page.page_id)
@@ -979,7 +979,7 @@ def og_image(page_id: str):
 @app.route("/p/<page_id>/", methods=["POST"], defaults={"filepath": ""})
 @app.route("/p/<page_id>/<path:filepath>", methods=["POST"])
 def auth_page(page_id: str, filepath: str):
-    page = storage.get_page(page_id)
+    page = storage.get_page_exact(page_id)
     if page is None or page.type != "static":
         abort(404)
 
