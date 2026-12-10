@@ -103,7 +103,7 @@ def test_index_shows_name_not_page_id(client, drop_home, tmp_path):
         is_public=True,
     ))
     cookie = _enable_index(drop_home)
-    client.set_cookie("drop_index_auth", cookie)
+    client.set_cookie("drop_index_auth", auth.sign_cookie("index", cookie))
     r = client.get("/")
     assert r.status_code == 200
     body = r.data.decode()
@@ -125,7 +125,7 @@ def test_index_escapes_user_content(client, drop_home, tmp_path):
         is_public=True,
     ))
     cookie = _enable_index(drop_home)
-    client.set_cookie("drop_index_auth", cookie)
+    client.set_cookie("drop_index_auth", auth.sign_cookie("index", cookie))
     r = client.get("/")
     body = r.data.decode()
     # No raw <script>
@@ -462,8 +462,8 @@ def test_index_otp_confirm_bad_code_stays_disabled(client, drop_home):
 
 
 def test_index_otp_endpoint_disables(client, drop_home):
-    otp.enable()
-    r = client.post("/_index-otp", json={"action": "off"})
+    s = otp.enable()
+    r = client.post("/_index-otp", json={"action": "off", "code": pyotp.TOTP(s).now()})
     assert r.status_code == 200
     assert r.get_json()["enabled"] is False
     assert not otp.is_enabled()
@@ -590,6 +590,60 @@ def test_thumb_404_for_missing_page(client, drop_home):
     assert client.get("/_thumb/nope").status_code == 404
 
 
+def test_thumb_does_not_wait_on_busy_render(client, drop_home, tmp_path, monkeypatch):
+    # #10: /_thumb renders single-flight + non-blocking (shared guard with /_og).
+    # While a render holds the lock, a gallery card hitting /_thumb must NOT park
+    # a worker thread behind chromium — it 404s (gallery falls back to iframe).
+    from drop import thumbs
+    calls = []
+    monkeypatch.setattr(thumbs, "can_thumb", lambda page: True)
+    monkeypatch.setattr(thumbs, "is_fresh", lambda page: False)
+    monkeypatch.setattr(thumbs, "render", lambda page, base: calls.append(page.page_id))
+    storage.add_page(storage.Page(page_id="busyt", source=tmp_path / "x", type="static"))
+    assert server._og_render_lock.acquire(blocking=False)
+    try:
+        r = client.get("/_thumb/busyt")
+    finally:
+        server._og_render_lock.release()
+    assert r.status_code == 404 and calls == []   # no thread parked behind chromium
+
+
+def test_gallery_app_card_links_out_not_to_p_route(client, drop_home, tmp_path):
+    # #19: an app is not served under /p/<id>/ (that 404s) — its card must link
+    # to the app's real URL (host:port here, no runtime tunnel) and must not
+    # embed a /p/<id>/ iframe or /_thumb (apps can't thumb).
+    storage.add_page(storage.Page(
+        page_id="appcard", source=tmp_path / "a", type="app", name="myapp", port=7799))
+    (Path(drop_home) / "gallery.on").write_text("on\n")
+    body = client.get("/?view=preview").get_data(as_text=True)
+    assert ":7799/" in body                       # links to the app's real port
+    assert "/p/appcard/" not in body              # not the static (404) route
+    assert "/_thumb/appcard" not in body          # no thumb for an app
+    assert "app-tile" in body                      # placeholder tile, not an iframe
+
+
+def test_app_url_prefers_tunnel(client, drop_home, tmp_path, monkeypatch):
+    from drop import runtime
+    storage.add_page(storage.Page(
+        page_id="apptun", source=tmp_path / "a", type="app", port=7799))
+    runtime.save_runtime(runtime.PageRuntime(
+        page_id="apptun", app_pid=1, tunnel_url="https://x.trycloudflare.com"))
+    with server.app.test_request_context("/"):
+        page = storage.get_page_exact("apptun")
+        assert server._page_url("apptun", page) == "https://x.trycloudflare.com"
+
+
+def test_app_url_empty_when_external_without_tunnel(client, drop_home, tmp_path):
+    # #5: over the public tunnel an app with no tunnel_url has no reachable URL —
+    # _app_url returns "" (no dead http://<public-domain>:<port>/ link, no
+    # internal-port leak), rather than a broken mixed-content link.
+    storage.add_page(storage.Page(
+        page_id="appext", source=tmp_path / "a", type="app", port=7799))
+    with server.app.test_request_context("/", headers=_TUNNEL_HDR):
+        page = storage.get_page_exact("appext")
+        assert server._app_url("appext", page) == ""
+
+
 def test_gallery_uses_img_for_image_page(client, drop_home, tmp_path):
     img = tmp_path / "p.png"
     _write_png(img)
@@ -646,15 +700,15 @@ def test_gallery_uses_img_when_cached_thumb_exists_without_browser(client, drop_
     assert "/_thumb/cachedgal" in body  # <img>, not the live-iframe fallback
 
 
-def test_thumb_served_when_requested_by_name(client, drop_home, tmp_path):
-    # /_thumb must key the cached file off the resolved page id, not the raw URL
-    # token — a request by page name still finds the thumb it rendered.
+def test_thumb_requires_exact_id_not_name(client, drop_home, tmp_path):
+    # #2: /_thumb matches the exact page_id only (the dashboard always builds
+    # /_thumb/<page_id>). A by-name match would be an enumeration vector.
     img = tmp_path / "p.png"
     _write_png(img)
     storage.add_page(storage.Page(page_id="thumbid", source=img, type="static",
                                   name="prettyname", is_public=True))
-    r = client.get("/_thumb/prettyname")
-    assert r.status_code == 200 and r.data[:8] == _PNG_MAGIC
+    assert client.get("/_thumb/thumbid").data[:8] == _PNG_MAGIC   # exact id → served
+    assert client.get("/_thumb/prettyname").status_code == 404    # name → not resolved
 
 
 # ---- Gallery (drop gallery on) ----
@@ -666,7 +720,7 @@ def _enable_gallery(drop_home):
 def test_gallery_preview_grid(client, drop_home, tmp_path):
     _mk_static(drop_home, tmp_path, "galp1", is_public=True)
     _enable_gallery(drop_home)
-    client.set_cookie("drop_index_auth", _enable_index(drop_home))
+    client.set_cookie("drop_index_auth", auth.sign_cookie("index", _enable_index(drop_home)))
     body = client.get("/").data.decode()
     assert 'class="grid"' in body     # preview is the default view (grid, not <ul>)
     assert "/p/galp1/" in body
@@ -676,7 +730,7 @@ def test_gallery_preview_grid(client, drop_home, tmp_path):
 def test_gallery_list_view(client, drop_home, tmp_path):
     _mk_static(drop_home, tmp_path, "galp2", is_public=True)
     _enable_gallery(drop_home)
-    client.set_cookie("drop_index_auth", _enable_index(drop_home))
+    client.set_cookie("drop_index_auth", auth.sign_cookie("index", _enable_index(drop_home)))
     body = client.get("/?view=list").data.decode()
     assert "<iframe" not in body
     assert "<ul>" in body and "/p/galp2/" in body
@@ -807,7 +861,7 @@ def test_share_control_gated_by_index_password(client, drop_home, tmp_path):
     assert "← drop" in body                       # nav bar stays
     assert "data-share-trigger" not in body       # but no Share management
     assert "drop-share-asset" not in body
-    client.set_cookie("drop_index_auth", h)
+    client.set_cookie("drop_index_auth", auth.sign_cookie("index", h))
     body2 = client.get("/p/shgate/pg/").data.decode()
     assert 'data-share-trigger="shgate"' in body2  # with the index cookie, present
 
@@ -992,3 +1046,64 @@ def test_md_inside_folder_renders(client, drop_home, tmp_path):
     storage.add_page(storage.Page(page_id="fold", source=d, type="static", name="site"))
     body = client.get("/p/fold/site/doc.md").get_data(as_text=True)
     assert "<h1>Sub</h1>" in body
+
+
+# --- Security hardening (Fable review → v2.23.0) ---
+
+def test_http_requires_exact_page_id_not_prefix_or_name(client, drop_home, tmp_path):
+    # #2: the 16-char page_id is the secret. HTTP routes must match it EXACTLY —
+    # a unique-prefix or name match would let the tunnel enumerate every page.
+    src = tmp_path / "report.html"
+    src.write_text("<h1>secret-body</h1>")
+    storage.add_page(storage.Page(
+        page_id="abcdefgh12345678", source=src, type="static",
+        name="report", is_public=True,   # state C: public, servable over tunnel
+    ))
+    ext = {"CF-Ray": "x", "CF-Connecting-IP": "1.2.3.4"}
+    assert client.get("/p/abcdefgh12345678/", headers=ext).status_code == 200
+    assert client.get("/p/a/", headers=ext).status_code == 404          # prefix
+    assert client.get("/p/report/", headers=ext).status_code == 404     # name
+    # /_download of a prefix must also 404 (same enumeration vector)
+    assert client.get("/_download/abcdefgh", headers=ext).status_code == 404
+
+
+def test_index_otp_off_requires_code_when_enabled(client, drop_home):
+    # #4a: turning the master TOTP off must prove ownership with a current code,
+    # so page JS / the /_og render can't silently disable (or clear→re-enroll) it.
+    s = otp.enable()
+    r = client.post("/_index-otp", json={"action": "off"})
+    assert r.json["enabled"] is True and otp.is_enabled()          # no code → refused
+    client.post("/_index-otp", json={"action": "off", "code": "000000"})
+    assert otp.is_enabled()                                         # wrong code → refused
+    r = client.post("/_index-otp", json={"action": "off", "code": pyotp.TOTP(s).now()})
+    assert r.json["enabled"] is False and not otp.is_enabled()      # right code → disabled
+
+
+def test_management_rejects_requests_from_served_page(client, drop_home, tmp_path):
+    # #4b: a served page's JS (Referer /p/<id>/…), incl. the /_og chromium
+    # render of it, must not be able to drive /_index-otp or /_share.
+    src = tmp_path / "s.html"
+    src.write_text("x")
+    storage.add_page(storage.Page(page_id="mgmtpage00000000", source=src,
+                                  type="static", is_public=True))
+    page_ref = {"Referer": "http://host/p/mgmtpage00000000/"}
+    assert client.post("/_index-otp", json={"action": "begin"},
+                       headers=page_ref).status_code == 404
+    assert client.post("/_share/mgmtpage00000000", json={"action": "unshare"},
+                       headers={"Referer": "http://h/p/mgmtpage00000000/x.html"}
+                       ).status_code == 404
+    # Dashboard-initiated (no /p/ Referer) still works.
+    assert client.post("/_index-otp", json={"action": "begin"}).status_code == 200
+
+
+def test_render_marker_omits_owner_pills(client, drop_home, tmp_path):
+    # #23: the public /_og render must not bake the owner back-bar/pills into the
+    # thumbnail. ?_render=1 (used only by the internal renderer) suppresses them.
+    src = tmp_path / "r.html"
+    src.write_text("<html><body>hi</body></html>")
+    storage.add_page(storage.Page(page_id="rendermark000000", source=src,
+                                  type="static", is_public=True))
+    normal = client.get("/p/rendermark000000/").get_data(as_text=True)
+    assert "ds-float" in normal                       # pills present normally
+    rendered = client.get("/p/rendermark000000/?_render=1").get_data(as_text=True)
+    assert "ds-float" not in rendered and "← drop" not in rendered

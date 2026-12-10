@@ -267,6 +267,15 @@ def cmd_add(args) -> int:
                     "(apps use --auth/--public)")
     if args.auth is not None and args.password is not None:
         return _err("cannot combine --auth (apps) with --password (static)")
+    # An explicit empty password would publish a state-B page whose blank
+    # password passes over the tunnel — while the CLI prints "tailnet-only".
+    if (not args.public and args.password is not None
+            and args.password is not True and not str(args.password).strip()):
+        return _err(
+            "--password cannot be empty",
+            hint="omit --password for a tailnet-only page, or pass a value "
+                 "(or a bare --password) for a generated one.",
+        )
     if getattr(args, 'rewrite_host', False):
         if not is_app:
             return _err("--rewrite-host only applies to apps")
@@ -293,6 +302,21 @@ def cmd_add(args) -> int:
         existing = storage.find_by_source(source, "static")
         if existing:
             pid, pg = existing
+            # Don't hand back the existing link when the caller asked for an
+            # exposure the page doesn't have (e.g. --external on a tailnet-only
+            # page) — that link 404s over the tunnel. Point at update / --new.
+            wants_public = args.public
+            wants_password = getattr(args, "external", False) or args.password is not None
+            if ((wants_public and not pg.is_public)
+                    or (wants_password and not pg.password_hash)):
+                return _err(
+                    f"{source} is already published as "
+                    f"{'public' if pg.is_public else 'tailnet-only'} "
+                    f"(page {pid[:8]}); its link won't change its exposure.",
+                    hint=f"Change it: 'drop update {pid[:8]} "
+                         f"{'--public' if wants_public else '--external'}'. "
+                         f"Or publish a separate page: 'drop add --new'.",
+                )
             base, _sh = _static_base_url(getattr(args, "base_url", None))
             suffix = f"/p/{pid}/{pg.name}/" if pg.name else f"/p/{pid}/"
             print(f"Already published (same source): {base}{suffix}")
@@ -427,6 +451,14 @@ def cmd_remove(args) -> int:
             hint="Use a longer prefix or the full id: "
                  + ", ".join(m[:8] for m in matches),
         )
+    # Stop a running app first — otherwise removing the record orphans the app
+    # process, its basic-auth proxy and cloudflared, leaving the tunnel URL live.
+    page = storage.get_page(args.id)
+    if page is not None and page.type == "app":
+        try:
+            app_lifecycle.stop_app(page)
+        except Exception:
+            pass
     if storage.remove_page(args.id):
         print(f"Removed: {args.id}")
         return 0
@@ -834,9 +866,15 @@ def cmd_start(args) -> int:
             no_tunnel=getattr(args, 'no_tunnel', False),
         )
         return _print_start_result(result)
-    # No name → start static server
-    port = args.port or config.DEFAULT_SERVER_PORT
-    host = args.host or utils.detect_ip()
+    # No name → start static server. Preserve the already-configured port when
+    # --port isn't given, so `drop start` never resets a customized port to the
+    # default and breaks the running unit/tunnel.
+    port = (args.port or server_lifecycle.read_configured_port()
+            or config.DEFAULT_SERVER_PORT)
+    # The server binds loopback (DROP_HOST or 127.0.0.1; see run_server) — it is
+    # reached via `tailscale serve`/a tunnel, not a LAN IP. Print the host it
+    # actually binds, not a guessed detect_ip() URL that nothing listens on.
+    host = args.host or os.environ.get("DROP_HOST") or "127.0.0.1"
     result = server_lifecycle.start_server(
         port=port, host=host, no_tunnel=getattr(args, 'no_tunnel', False),
     )

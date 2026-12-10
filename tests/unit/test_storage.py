@@ -271,3 +271,42 @@ def test_migration_converts_v1_app_with_auth_dict(drop_home):
     rt = runtime.get_runtime("appid")
     assert rt.proxy_pid == 99
     assert rt.proxy_port == 5001
+
+
+# --- Security hardening #21: concurrent mutators don't lose writes ---
+
+def test_concurrent_add_page_no_lost_updates(drop_home):
+    """add_page is a load→modify→save; under waitress's 8 threads two concurrent
+    adds could read the same snapshot and the second clobber the first. The
+    _MUTATE_LOCK must serialize them so every page survives."""
+    import threading
+
+    def _add(i):
+        storage.add_page(storage.Page(
+            page_id=f"pid{i:04d}aaaaaaaa", source=Path("/tmp/x"), type="static"))
+
+    threads = [threading.Thread(target=_add, args=(i,)) for i in range(40)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    pages = storage.load_pages()
+    assert len(pages) == 40, f"lost writes: only {len(pages)}/40 survived"
+
+
+def test_synchronized_preserves_name_and_doc():
+    assert storage.add_page.__name__ == "add_page"
+    assert storage.remove_page.__name__ == "remove_page"
+    assert storage.update_page.__name__ == "update_page"
+
+
+# --- Security hardening #4: cross-process flock on mutators ---
+
+def test_mutation_takes_cross_process_lock(drop_home):
+    # #4: a mutator serializes across processes via an flock on pages.lock.
+    storage.add_page(storage.Page(page_id="lk1aaaaaaaaaaaaa", source=Path("/tmp/x"),
+                                   type="static"))
+    assert (drop_home / "pages.lock").exists()
+    # Mutation still succeeds while holding the lock (no self-deadlock).
+    assert storage.get_page_exact("lk1aaaaaaaaaaaaa") is not None

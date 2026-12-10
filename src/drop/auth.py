@@ -9,8 +9,12 @@
 import base64
 import binascii
 import hashlib
+import hmac
+import os
 import secrets
+import threading
 import time
+from pathlib import Path
 
 from .config import DEFAULT_AUTH_USER
 
@@ -71,17 +75,112 @@ class RateLimiter:
         self.window_sec = window_sec
         # {(ip, key): [timestamp, ...]}
         self._attempts: dict[tuple[str, str], list[float]] = {}
+        # waitress serves on 8 threads; without a lock the read-modify-write
+        # below races and concurrent attempts slip past the cap.
+        self._lock = threading.Lock()
 
     def check_and_record(self, ip: str, key: str) -> bool:
         """Record an attempt and return True if it is within the limit."""
         now = time.time()
         bucket = (ip, key)
-        attempts = self._attempts.get(bucket, [])
-        # Drop attempts older than window
-        attempts = [t for t in attempts if now - t <= self.window_sec]
-        if len(attempts) >= self.max_attempts:
+        with self._lock:
+            # Drop attempts older than window
+            attempts = [t for t in self._attempts.get(bucket, [])
+                        if now - t <= self.window_sec]
+            if len(attempts) >= self.max_attempts:
+                self._attempts[bucket] = attempts
+                return False
+            attempts.append(now)
             self._attempts[bucket] = attempts
-            return False
-        attempts.append(now)
-        self._attempts[bucket] = attempts
-        return True
+            return True
+
+
+# ---- Signed auth cookies -----------------------------------------------------
+# Auth cookies carry an issue time and an HMAC over (purpose, payload, issue
+# time) keyed by a per-instance secret in ~/.drop/cookie_key. This gives three
+# things the old "cookie == stored hash" scheme lacked:
+#   * a SERVER-side expiry (a stolen/guessed cookie dies after its TTL even if
+#     the client keeps sending it),
+#   * a leak of pages.json / index.hash no longer forges a cookie (the attacker
+#     also needs the server key), and
+#   * constant-time verification that never raises on a malformed value.
+
+def _read_cookie_key(f: Path) -> bytes | None:
+    """A VALID (>= 32 byte) key from `f`, else None. `bytes.fromhex("")` returns
+    b"" without raising, so an empty / truncated / whitespace file would
+    otherwise yield a known-constant key an attacker could forge cookies
+    against — treat anything shorter than 32 bytes as absent."""
+    try:
+        raw = bytes.fromhex(f.read_text().strip())
+    except (OSError, ValueError):
+        return None
+    return raw if len(raw) >= 32 else None
+
+
+def _cookie_key() -> bytes:
+    """Per-instance HMAC key (32 random bytes, mode 0600). Created on first use.
+    Read fresh from $DROP_HOME so tests pointing elsewhere get their own key."""
+    base = Path(os.environ.get("DROP_HOME") or Path.home() / ".drop")
+    f = base / "cookie_key"
+    existing = _read_cookie_key(f)
+    if existing is not None:
+        return existing
+    key = secrets.token_bytes(32)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        fd = os.open(f, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        # File exists. If it holds a valid key (another process won the normal
+        # create race), use it. If it is empty/short (crash mid-write, or a
+        # cold-start race where the winner hasn't written yet), it is NOT usable
+        # as a key — overwrite it atomically with a real one. We must NEVER
+        # return an empty/short key: that is a known constant and forgeable.
+        if _read_cookie_key(f) is None:
+            tmp = f.parent / f".cookie_key.{os.getpid()}.tmp"
+            try:
+                tfd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                try:
+                    os.write(tfd, key.hex().encode("ascii"))
+                finally:
+                    os.close(tfd)
+                os.replace(tmp, f)
+            except OSError:
+                pass
+        return _read_cookie_key(f) or key
+    try:
+        os.write(fd, key.hex().encode("ascii"))
+    finally:
+        os.close(fd)
+    return key
+
+
+def _cookie_mac(purpose: str, payload: str, ts: int) -> str:
+    msg = f"{purpose}:{payload}:{ts}".encode("utf-8")
+    return hmac.new(_cookie_key(), msg, hashlib.sha256).hexdigest()
+
+
+def sign_cookie(purpose: str, payload: str, now: float | None = None) -> str:
+    """A signed cookie value `"<issued_at>.<hmac>"` for (purpose, payload)."""
+    ts = int(now if now is not None else time.time())
+    return f"{ts}.{_cookie_mac(purpose, payload, ts)}"
+
+
+def verify_cookie(purpose: str, payload: str, token: str | None,
+                  ttl_sec: int, now: float | None = None) -> bool:
+    """True iff `token` is a valid, unexpired signature for (purpose, payload).
+    Never raises — a malformed or non-ASCII value is simply invalid."""
+    if not token or "." not in token:
+        return False
+    ts_str, _, mac = token.partition(".")
+    try:
+        ts = int(ts_str)
+    except ValueError:
+        return False
+    now = now if now is not None else time.time()
+    if now - ts > ttl_sec or ts - now > 60:  # expired, or issued in the future
+        return False
+    expected = _cookie_mac(purpose, payload, ts)
+    try:
+        return hmac.compare_digest(mac, expected)
+    except (TypeError, ValueError):
+        return False

@@ -25,6 +25,20 @@ def drop_home(tmp_path, monkeypatch):
     return home
 
 
+@pytest.fixture(autouse=True)
+def _reset_rate_limiters():
+    """Rate limiters are module-global and persist across tests; the strict
+    master-TOTP bucket especially would carry attempts between tests and cause
+    spurious 429s. Clear all three before each test for isolation."""
+    try:
+        from drop import server
+        for lim in (server._ip_limiter, server._global_limiter, server._otp_limiter):
+            lim._attempts.clear()
+    except Exception:
+        pass
+    yield
+
+
 @pytest.fixture
 def free_port():
     """Allocate a free TCP port from the OS.

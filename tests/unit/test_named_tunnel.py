@@ -39,3 +39,14 @@ def test_state_roundtrip(drop_home):
 
 def test_state_absent_is_none(drop_home):
     assert nt.read_state() is None
+
+
+def test_release_without_claim_removes_nothing(drop_home, monkeypatch):
+    # #20: `release` with no claim on record must NOT tear down a
+    # drop-tunnel.service / pin the owner set up by hand. It no-ops loudly.
+    called = []
+    monkeypatch.setattr(nt, "remove_service", lambda: called.append("remove_service"))
+    r = nt.release()
+    assert called == []
+    assert r.error is None
+    assert any("nothing removed" in s for s in r.steps)

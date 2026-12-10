@@ -50,6 +50,9 @@ _GALLERY_TEMPLATE = """\
  .thumb .thumb-img{{position:absolute;inset:0;width:100%;height:100%;border:0;
    object-fit:cover;object-position:top}}
  .thumb a.open{{position:absolute;inset:0;z-index:2}}
+ .thumb .app-tile{{position:absolute;inset:0;display:flex;align-items:center;
+   justify-content:center;font-size:1.1em;letter-spacing:.04em;
+   color:color-mix(in srgb, CanvasText 55%, transparent)}}
 </style>
 </head><body>
 <div class="dhd"><h1>drop</h1><div class="controls">{controls}</div></div>
@@ -413,11 +416,21 @@ _OTP_CONTROL = """\
   var top=url
    ? '<div class="lbl">Open externally</div><a class="link" href="'+esc(url)+'" target="_blank" rel="noopener">'+esc(url)+'</a>'
    : '<p class="hint">External access is on. Open your tunnel dashboard URL and enter a 6-digit code.</p>';
-  pop.innerHTML=top+'<button class="off" id="ds-otp-off">Disable external access</button>';
+  pop.innerHTML=top+
+   '<div class="lbl">Disable — enter a current code</div>'+
+   '<input class="code-in" id="ds-otp-off-code" inputmode="numeric" autocomplete="one-time-code" placeholder="6-digit code">'+
+   '<div class="err" id="ds-otp-off-err" hidden>Invalid code — try again.</div>'+
+   '<button class="off" id="ds-otp-off">Disable external access</button>';
   pop.hidden=false;
-  document.getElementById("ds-otp-off").onclick=function(){
-   post("off").then(function(){root.setAttribute("data-on","");paint();pop.hidden=true;});
-  };
+  var inp=document.getElementById("ds-otp-off-code");
+  function off(){
+   post("off",{code:inp.value}).then(function(r){
+    if(r.enabled===false){root.setAttribute("data-on","");paint();pop.hidden=true;}
+    else{document.getElementById("ds-otp-off-err").hidden=false;inp.focus();inp.select();}
+   });
+  }
+  document.getElementById("ds-otp-off").onclick=off;
+  inp.addEventListener("keydown",function(e){if(e.key==="Enter"){off();}});
  }
  function showEnroll(info){
   pop.innerHTML='<p class="hint">Scan in 1Password / Google Authenticator, then enter a code to turn it on.</p>'+

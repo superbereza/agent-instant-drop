@@ -41,6 +41,13 @@ MAX_UA_LEN = 512       # a hostile client must not bloat the file with a huge UA
 FLUSH_INTERVAL = 5.0   # seconds; disk writes are debounced off the request path
 NO_UA = "(none)"
 
+
+def sanitize_ua(ua: str) -> str:
+    """Strip control characters (C0/C1, incl. ESC — so a hostile UA can't inject
+    ANSI escapes into the terminal when `drop unfurl` prints the tally) and DEL,
+    keeping only printable characters. Applied before a UA is ever stored."""
+    return "".join(c for c in ua if c.isprintable())
+
 _lock = threading.Lock()
 # Counts not yet on disk, keyed by tally path (DROP_HOME can differ per test /
 # invocation). The file is only re-read and rewritten on flush, so a request
@@ -170,7 +177,7 @@ def record_ua(ua: str | None, matched: bool) -> None:
     """Count one request from `ua`. Cheap (in-memory) on the request path;
     the file is rewritten at most once per FLUSH_INTERVAL. Never raises (a
     tally failure must not break serving a page)."""
-    key = (ua or "").strip()[:MAX_UA_LEN] or NO_UA
+    key = sanitize_ua((ua or "").strip())[:MAX_UA_LEN] or NO_UA
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     snap = None
     try:

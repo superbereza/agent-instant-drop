@@ -21,10 +21,12 @@ import zipfile
 from pathlib import Path
 
 import markdown
-from flask import Flask, Response, abort, g, make_response, request, send_file
+from flask import (Flask, Response, abort, g, make_response, request,
+                   send_file, stream_with_context)
 
 from . import config, storage, otp, thumbs, unfurl
-from .auth import RateLimiter, verify_password, hash_password, generate_password
+from .auth import (RateLimiter, verify_password, hash_password,
+                   generate_password, sign_cookie, verify_cookie)
 from .manifest import iter_published, load_manifest, safe_path
 from .assets import (
     _INDEX_TEMPLATE,
@@ -61,6 +63,10 @@ app = Flask(__name__)
 #                     from a client-controlled header (X-Forwarded-For spoofing).
 _ip_limiter = RateLimiter(max_attempts=config.RL_PER_IP_MAX, window_sec=config.RL_WINDOW_SEC)
 _global_limiter = RateLimiter(max_attempts=config.RL_GLOBAL_MAX, window_sec=config.RL_WINDOW_SEC)
+# Master-TOTP guesses get their own far-stricter global bucket — the 10^6 code
+# space is brute-forceable under the page-password budget (30/min ≈ 50% in 5d).
+_otp_limiter = RateLimiter(max_attempts=config.RL_OTP_GLOBAL_MAX,
+                           window_sec=config.RL_OTP_WINDOW_SEC)
 
 
 def _client_ip() -> str:
@@ -100,6 +106,50 @@ def _rate_ok(ip: str, page_key: str) -> bool:
     if not _ip_limiter.check_and_record(ip, page_key):
         return False
     return True
+
+
+def _otp_rate_ok(ip: str) -> bool:
+    """Rate gate for master-TOTP code guesses: the strict global OTP bucket AND
+    the per-IP bucket. Used everywhere a `code` is checked."""
+    if not _otp_limiter.check_and_record("*", "__otp__"):
+        return False
+    if not _ip_limiter.check_and_record(ip, "__otp__"):
+        return False
+    return True
+
+
+def _from_served_page() -> bool:
+    """True when this request was initiated by a served page (its Referer path
+    is `/p/<id>/…`). Management POSTs must come from the dashboard, not from page
+    content — this blocks a published page's JS, and the /_og chromium render of
+    it, from driving /_share or /_index-otp (same-origin though they are).
+
+    NOTE (whole-branch review #1, tracked follow-up): this fails OPEN on a
+    missing/forged Referer — a hostile page using referrerPolicy:no-referrer can
+    still reach management. Closing that fully needs an origin split (ruled out
+    in R3) or a dashboard-only CSRF token; only matters when untrusted content is
+    published. `drop index-path --random` mitigates in the meantime."""
+    from urllib.parse import urlparse
+    ref = request.headers.get("Referer")
+    if ref:
+        try:
+            if (urlparse(ref).path or "").startswith("/p/"):
+                return True
+        except ValueError:
+            return True
+    return False
+
+
+def _cookie_secure() -> bool:
+    """Set the Secure flag on auth cookies in production (drop's real ingresses
+    — tailscale serve and the Cloudflare tunnel — are HTTPS). Off under the test
+    client, which speaks plain HTTP."""
+    return not app.config.get("TESTING", False)
+
+
+def _set_auth_cookie(resp, name: str, value: str, max_age: int) -> None:
+    resp.set_cookie(name, value, max_age=max_age, httponly=True,
+                    samesite="Lax", secure=_cookie_secure())
 
 
 def _index_hash_file() -> Path:
@@ -184,7 +234,30 @@ def _view_shell(page_id: str, raw_url: str, mime: str, title: str,
 
 
 def _page_url(pid: str, page) -> str:
+    # Apps are not served under /p/<id>/ (that route is static-only and would
+    # 404) — they run behind their own port/proxy or a tunnel. Link the card to
+    # the app's real URL: its tunnel URL, else the dashboard host at the app port.
+    if page.type == "app":
+        return _app_url(pid, page)
     return f"/p/{pid}/{page.name}/" if page.name else f"/p/{pid}/"
+
+
+def _app_url(pid: str, page) -> str:
+    """The reachable URL for a running app page: its tunnel URL if it has one,
+    else the dashboard's own host at the app's port (matches `drop list`).
+
+    Over the public tunnel (external dashboard, OTP owner) an app without a
+    tunnel URL has no reachable address — return "" rather than an
+    `http://<public-domain>:<port>/` link that is dead, mixed-content-blocked,
+    and needlessly exposes the app's internal port."""
+    from . import runtime, utils
+    rt = runtime.get_runtime(pid)
+    if rt.tunnel_url:
+        return rt.tunnel_url
+    if _request_is_external():
+        return ""
+    host = request.host.rsplit(":", 1)[0] if request else utils.detect_ip()
+    return f"http://{host}:{page.port}/"
 
 
 def _share_trigger(pid: str) -> str:
@@ -245,9 +318,11 @@ def _list_items(pages) -> str:
         label = page.name or pid
         url = _page_url(pid, page)
         desc = page.description or ""
+        name_html = (f'<a href="{html.escape(url)}">{html.escape(label)}</a>'
+                     if url else f'<span>{html.escape(label)}</span>')
         items.append(
             '<li style="display:flex;align-items:center;justify-content:space-between;gap:1em">'
-            f'<span><a href="{html.escape(url)}">{html.escape(label)}</a>'
+            f'<span>{name_html}'
             f"{' — ' + html.escape(desc) if desc else ''}</span>"
             f'{_card_ctls(pid, page.type == "static")}'
             "</li>"
@@ -281,7 +356,12 @@ def _render_gallery(pages, view: str, sort: str = "desc", extra_controls: str = 
             trigger = _card_ctls(pid, page.type == "static")
             iframe = (f'<iframe src="{html.escape(url)}" loading="lazy" '
                       'sandbox="allow-scripts allow-same-origin" scrolling="no" tabindex="-1"></iframe>')
-            if thumbs.thumbable_for_display(page):
+            if page.type == "app":
+                # An app runs on another port (cross-origin, often http) — it can
+                # neither be thumbed nor safely iframed from the https dashboard.
+                # Show a simple labelled tile that links out, not a broken frame.
+                media = '<div class="app-tile" aria-hidden="true">app ↗</div>'
+            elif thumbs.thumbable_for_display(page):
                 # Static thumbnail; if the render later fails (404 on /_thumb)
                 # onerror swaps in the live iframe so no broken image shows.
                 media = (f'<img class="thumb-img" src="/_thumb/{html.escape(pid)}" '
@@ -290,14 +370,16 @@ def _render_gallery(pages, view: str, sort: str = "desc", extra_controls: str = 
                          'onerror="this.outerHTML=this.dataset.fallback">')
             else:
                 media = iframe
+            name_html = (f'<a href="{html.escape(url)}">{html.escape(label)}</a>'
+                         if url else f'<span>{html.escape(label)}</span>')
+            open_html = (f'<a class="open" href="{html.escape(url)}" '
+                         f'aria-label="{html.escape(label)}"></a>' if url else "")
             cards.append(
                 '<div class="card">'
                 '<div class="head" style="display:flex;align-items:flex-start;'
                 'justify-content:space-between;gap:.6em">'
-                f'<div><div class="name"><a href="{html.escape(url)}">'
-                f'{html.escape(label)}</a></div>{desc}</div>{trigger}</div>'
-                f'<div class="thumb">{media}'
-                f'<a class="open" href="{html.escape(url)}" aria-label="{html.escape(label)}"></a></div>'
+                f'<div><div class="name">{name_html}</div>{desc}</div>{trigger}</div>'
+                f'<div class="thumb">{media}{open_html}</div>'
                 "</div>"
             )
         body = '<div class="grid">' + "".join(cards) + "</div>"
@@ -353,7 +435,7 @@ def _dashboard_response():
         if not otp.is_enabled():
             abort(404)
         if request.method == "POST":
-            if not _rate_ok(_client_ip(), "__otp__"):
+            if not _otp_rate_ok(_client_ip()):
                 return make_response(_otp_form("Too many tries. Wait a minute and try again."), 429)
             if not otp.verify(request.form.get("code", "")):
                 resp = make_response(_otp_form("That code didn't work. Try again."), 401)
@@ -361,8 +443,8 @@ def _dashboard_response():
                 return resp
             resp = make_response("", 303)
             resp.headers["Location"] = request.path
-            resp.set_cookie("drop_otp", otp.cookie_token(otp.read_secret()),
-                            max_age=7 * 24 * 3600, httponly=True, samesite="Lax")
+            _set_auth_cookie(resp, "drop_otp", otp.cookie_token(otp.read_secret()),
+                             config.OTP_COOKIE_TTL_SEC)
             return resp
         if not otp.cookie_ok(request.cookies.get("drop_otp")):
             resp = make_response(_otp_form(), 401)
@@ -385,11 +467,14 @@ def _dashboard_response():
             return resp
         resp = make_response("", 303)
         resp.headers["Location"] = request.path
-        resp.set_cookie("drop_index_auth", index_hash, max_age=15 * 60,
-                        httponly=True, samesite="Lax")
+        _set_auth_cookie(resp, "drop_index_auth",
+                         sign_cookie("index", index_hash),
+                         config.INDEX_COOKIE_TTL_SEC)
         return resp
 
-    if index_hash and request.cookies.get("drop_index_auth") != index_hash:
+    if index_hash and not verify_cookie("index", index_hash,
+                                        request.cookies.get("drop_index_auth"),
+                                        config.INDEX_COOKIE_TTL_SEC):
         resp = make_response(_login_form(), 401)
         resp.headers["Cache-Control"] = "no-store"
         return resp
@@ -460,7 +545,8 @@ def _management_allowed() -> bool:
     h = _read_index_hash()
     if not h:
         return True
-    return request.cookies.get("drop_index_auth") == h
+    return verify_cookie("index", h, request.cookies.get("drop_index_auth"),
+                         config.INDEX_COOKIE_TTL_SEC)
 
 
 def _external_base() -> str | None:
@@ -566,11 +652,21 @@ def index_otp_endpoint():
     """Enrol / disable the master TOTP from the tailnet dashboard. Management
     surface — tailnet-only (404 over the tunnel), gated by the index password
     when one is set."""
-    if _request_is_external() or not _management_allowed():
+    if _request_is_external() or not _management_allowed() or _from_served_page():
         abort(404)
     data = request.get_json(silent=True) or {}
     action = data.get("action", "")
     if action == "off":
+        # Disabling must prove ownership with a current code: otherwise JS on a
+        # published page (same origin) or the /_og chromium render could silently
+        # turn the master TOTP off — and, since confirm_enroll refuses while a
+        # secret is active, turning it off is the only way to then re-enroll a
+        # hijacker's secret. Gating `off` closes both.
+        if otp.is_enabled():
+            if not _otp_rate_ok(_client_ip()):
+                return make_response({"enabled": True, "error": "rate_limited"}, 429)
+            if not otp.verify(data.get("code", "")):
+                return make_response({"enabled": True, "error": "bad_code"}, 200)
         otp.disable()
         return make_response({"enabled": False}, 200)
     if action == "begin":
@@ -598,9 +694,9 @@ def _otp_connect_url() -> str:
 
 @app.route("/_share/<page_id>", methods=["GET", "POST"])
 def share_endpoint(page_id: str):
-    if _request_is_external() or not _management_allowed():
+    if _request_is_external() or not _management_allowed() or _from_served_page():
         abort(404)
-    page = storage.get_page(page_id)
+    page = storage.get_page_exact(page_id)
     if page is None or page.type != "static":
         abort(404)
 
@@ -697,7 +793,9 @@ def _gate_page(page, page_id: str):
     owner", opens any shared page)."""
     _abort_if_tunnel_hidden(page)
     if page.password_hash and _request_is_external():
-        if (request.cookies.get(f"drop_auth_{page_id}") != page.password_hash
+        if (not verify_cookie("page", f"{page_id}:{page.password_hash}",
+                              request.cookies.get(f"drop_auth_{page_id}"),
+                              config.PAGE_COOKIE_TTL_SEC)
                 and not otp.cookie_ok(request.cookies.get("drop_otp"))):
             # 401, not 200: an unauthenticated GET must not look "healthy" to
             # uptime monitors / CDNs, and the login form must never be cached in
@@ -721,7 +819,7 @@ def _vary_on_ua(resp):
 @app.route("/p/<page_id>/", defaults={"filepath": ""})
 @app.route("/p/<page_id>/<path:filepath>")
 def serve_page(page_id: str, filepath: str):
-    page = storage.get_page(page_id)
+    page = storage.get_page_exact(page_id)
     if page is None or page.type != "static":
         abort(404)
 
@@ -781,7 +879,8 @@ def serve_page(page_id: str, filepath: str):
         except OSError:
             abort(404)
         doc = _markdown_page(text, page.name or target.stem)
-        if getattr(page, "back_bar", True) and not _request_is_external():
+        if (getattr(page, "back_bar", True) and not _request_is_external()
+                and not request.args.get("_render")):
             doc = _inject_back_bar(doc, page_id, _management_allowed())
         resp = make_response(doc, 200)
         resp.headers["Content-Type"] = "text/html; charset=utf-8"
@@ -797,7 +896,7 @@ def serve_page(page_id: str, filepath: str):
     # that also hints the private dashboard exists — a shared-out page stays
     # clean.
     if (getattr(page, "back_bar", True) and mime == "text/html"
-            and not _request_is_external()):
+            and not _request_is_external() and not request.args.get("_render")):
         try:
             markup = target.read_text(encoding="utf-8", errors="replace")
         except OSError:
@@ -823,23 +922,66 @@ def serve_page(page_id: str, filepath: str):
     return send_file(str(target), mimetype=mime)
 
 
-def _zip_folder(page) -> bytes:
-    """In-memory zip of a folder page's published files (manifest rules)."""
+class _ZipSink:
+    """A write-only, non-seekable sink zipfile streams into. It exposes no
+    tell()/seek(), so ZipFile wraps it in its _Tellable shim, tracks the offset
+    itself and emits data descriptors — i.e. it never seeks back to patch local
+    headers, which is what lets us drain and yield bytes as they're produced."""
+    def __init__(self) -> None:
+        self._buf = bytearray()
+
+    def write(self, data) -> int:
+        self._buf += data
+        return len(data)
+
+    def flush(self) -> None:
+        pass
+
+    def take(self) -> bytes:
+        data = bytes(self._buf)
+        del self._buf[:]
+        return data
+
+
+def _iter_zip(page):
+    """Stream a folder page's published files as a zip, chunk by chunk, so a
+    large (or --public) folder never buffers the whole archive in memory —
+    bounding the per-request footprint regardless of folder size or hit rate."""
     m = load_manifest(page.source)
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+    sink = _ZipSink()
+    with zipfile.ZipFile(sink, "w", zipfile.ZIP_DEFLATED) as zf:
         for rel in iter_published(page.source):
             target = safe_path(page.source, rel, manifest=m)
             if target is not None and target.is_file():
                 zf.write(target, arcname=rel)
-    return buf.getvalue()
+            chunk = sink.take()
+            if chunk:
+                yield chunk
+    tail = sink.take()  # central directory, written on ZipFile.close()
+    if tail:
+        yield tail
+
+
+def _zip_disposition(name: str) -> str:
+    """A latin-1-safe Content-Disposition for a zip download. Werkzeug encodes
+    header values as latin-1 at socket write, so a raw non-ascii name would 500;
+    we give an ascii fallback plus the RFC 5987 extended name (pct-encoded, all
+    ascii)."""
+    from urllib.parse import quote
+    ascii_name = name.encode("ascii", "replace").decode("ascii")
+    # Strip quotes and control chars from the quoted-string fallback so a name
+    # containing a " can't break the header (filename="a"b.zip"); the RFC 5987
+    # filename* carries the exact name and is already pct-encoded/clean.
+    ascii_name = "".join(c for c in ascii_name if c.isprintable() and c != '"') or "download.zip"
+    return (f'attachment; filename="{ascii_name}"; '
+            f"filename*=UTF-8''{quote(name)}")
 
 
 @app.route("/_download/<page_id>")
 def download_page(page_id: str):
     """Download a page's bytes: a single file as an attachment, a folder as a
     .zip. Same access gate as serve_page; apps have no download (404)."""
-    page = storage.get_page(page_id)
+    page = storage.get_page_exact(page_id)
     if page is None or page.type != "static":
         abort(404)
     # Same read-access gate as serve_page.
@@ -848,11 +990,11 @@ def download_page(page_id: str):
         return gate
     src = page.source
     if src.is_dir():
-        # send_file handles RFC 5987 encoding + quoting of a non-ascii / quote-bearing
-        # name (a hand-built Content-Disposition would 500 under werkzeug's latin-1
-        # header encoding, e.g. a Cyrillic folder name).
-        return send_file(io.BytesIO(_zip_folder(page)), mimetype="application/zip",
-                         as_attachment=True, download_name=f"{page.name or page_id}.zip")
+        # Stream the zip (see _iter_zip) so a big/public folder can't balloon
+        # memory. Content-Disposition built latin-1-safe (see _zip_disposition).
+        resp = Response(stream_with_context(_iter_zip(page)), mimetype="application/zip")
+        resp.headers["Content-Disposition"] = _zip_disposition(f"{page.name or page_id}.zip")
+        return resp
     if not src.is_file():
         abort(404)
     return send_file(str(src), as_attachment=True, download_name=src.name)
@@ -867,15 +1009,17 @@ def thumb(page_id: str):
     can't be produced (the gallery then shows the live iframe)."""
     if _request_is_external() and not otp.cookie_ok(request.cookies.get("drop_otp")):
         abort(404)
-    page = storage.get_page(page_id)
+    page = storage.get_page_exact(page_id)
     if page is None:
         abort(404)
     t = thumbs.thumb_path(page.page_id)  # resolved id, not the raw URL token
-    # Render a fresh thumb when we can; otherwise fall through to a cached PNG if
-    # one exists (a thumb built earlier survives the browser vanishing — disk-cleanup
-    # wipes the Playwright cache but ~/.drop/thumbs stays). 404 only when neither.
-    if not thumbs.is_fresh(page) and thumbs.can_thumb(page):
-        thumbs.render(page, f"http://127.0.0.1:{_server_port()}")
+    # Render a fresh thumb when we can, single-flight + non-blocking (shared guard
+    # with /_og) so a gallery full of cards can't pile chromium renders onto the
+    # worker threads. Otherwise fall through to a cached PNG if one exists (a thumb
+    # built earlier survives the browser vanishing — disk-cleanup wipes the
+    # Playwright cache but ~/.drop/thumbs stays). 404 only when neither; the gallery
+    # then shows the live iframe.
+    _ensure_thumb(page)
     if not t.exists():
         abort(404)
     resp = send_file(str(t), mimetype="image/png")
@@ -939,7 +1083,15 @@ def _og_mark_failed(pid: str, now: float) -> None:
     _og_failed[pid] = now
 
 
-def _og_ensure_thumb(page) -> None:
+def _ensure_thumb(page) -> None:
+    """Render a page's thumbnail on demand, single-flight and non-blocking.
+
+    Shared by /_og (public) and /_thumb (gallery). A request never parks behind
+    a running chromium render — if the lock is held it returns at once and the
+    caller serves a cached PNG or 404s (the gallery then shows the live iframe).
+    One render at a time across all pages, and a failed render is not retried for
+    _OG_RETRY_SEC — so a burst of gallery cards (or internet hits on /_og) can't
+    pile renders up on waitress's worker threads."""
     pid = page.page_id
     if thumbs.is_fresh(page) or not thumbs.can_thumb(page):
         return
@@ -963,11 +1115,11 @@ def og_image(page_id: str):
     """Public preview image for link-preview cards. Unlike /_thumb there is no
     OTP gate — but it serves ONLY public (state C) static pages; any other page
     404s on tailnet and tunnel alike, so a private page's thumb never leaks."""
-    page = storage.get_page(page_id)
+    page = storage.get_page_exact(page_id)
     if page is None or page.type != "static" or _page_state(page) != "C":
         abort(404)
     t = thumbs.thumb_path(page.page_id)
-    _og_ensure_thumb(page)
+    _ensure_thumb(page)
     if not t.exists():
         abort(404)
     resp = send_file(str(t), mimetype="image/png")
@@ -979,7 +1131,7 @@ def og_image(page_id: str):
 @app.route("/p/<page_id>/", methods=["POST"], defaults={"filepath": ""})
 @app.route("/p/<page_id>/<path:filepath>", methods=["POST"])
 def auth_page(page_id: str, filepath: str):
-    page = storage.get_page(page_id)
+    page = storage.get_page_exact(page_id)
     if page is None or page.type != "static":
         abort(404)
 
@@ -996,8 +1148,9 @@ def auth_page(page_id: str, filepath: str):
         # Success — set the page cookie and redirect to GET.
         resp = make_response("", 303)
         resp.headers["Location"] = request.path
-        resp.set_cookie(f"drop_auth_{page_id}", page.password_hash,
-                        max_age=15 * 60, httponly=True, samesite="Lax")
+        _set_auth_cookie(resp, f"drop_auth_{page_id}",
+                         sign_cookie("page", f"{page_id}:{page.password_hash}"),
+                         config.PAGE_COOKIE_TTL_SEC)
         return resp
 
     # Owner-bypass: when the master TOTP is enrolled, a valid code opens the
@@ -1011,14 +1164,14 @@ def auth_page(page_id: str, filepath: str):
     if otp.is_enabled() and code:
         # Master-code guesses share one bucket across all pages (key __otp__),
         # so the brute-force budget doesn't scale with the number of page IDs.
-        if not _rate_ok(_client_ip(), "__otp__"):
+        if not _otp_rate_ok(_client_ip()):
             return make_response(_login_form("Too many tries. Wait a minute and try again.",
                                              with_otp=True), 429)
         if otp.verify(code):
             resp = make_response("", 303)
             resp.headers["Location"] = request.path
-            resp.set_cookie("drop_otp", otp.cookie_token(otp.read_secret()),
-                            max_age=7 * 24 * 3600, httponly=True, samesite="Lax")
+            _set_auth_cookie(resp, "drop_otp", otp.cookie_token(otp.read_secret()),
+                             config.OTP_COOKIE_TTL_SEC)
             return resp
 
     return make_response(_login_form("That password didn't work. Try again.",

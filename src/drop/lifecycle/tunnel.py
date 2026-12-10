@@ -10,6 +10,7 @@ makes the bug architecturally impossible.
 import os
 import re
 import signal
+import subprocess
 import time
 from pathlib import Path
 
@@ -18,6 +19,40 @@ from .process import kill_pg, spawn_managed
 
 
 _URL_PATTERN = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
+
+
+def _extract_url(content: str) -> str | None:
+    """The CURRENT tunnel URL from a cloudflared log: the LAST match. The log is
+    appended across runs, so an earlier `search()` (first match) would return a
+    dead URL from a previous start."""
+    matches = _URL_PATTERN.findall(content)
+    return matches[-1] if matches else None
+
+
+def _has_proc() -> bool:
+    """True on Linux (procfs). macOS/BSD have no /proc — isolated for testing."""
+    return Path("/proc").is_dir()
+
+
+def _proc_is_cloudflared(pid: int) -> bool:
+    """True if `pid` is (still) a cloudflared process — guards killpg against a
+    reused pid belonging to some unrelated process group after a reboot.
+
+    Cross-platform: /proc on Linux, `ps` on macOS/BSD. Without the `ps` fallback
+    this returns False everywhere off Linux, which would make stop_tunnel a
+    silent no-op on the Mac and leak a live tunnel after `drop stop`."""
+    if _has_proc():
+        try:
+            with open(f"/proc/{pid}/cmdline", "rb") as f:
+                return b"cloudflared" in f.read()
+        except OSError:
+            return False
+    try:
+        cp = subprocess.run(["ps", "-p", str(pid), "-o", "command="],
+                            capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return cp.returncode == 0 and "cloudflared" in cp.stdout
 
 
 def start_tunnel(port: int, log_file: Path, timeout: float = 30.0) -> tuple[str, int] | None:
@@ -33,9 +68,10 @@ def start_tunnel(port: int, log_file: Path, timeout: float = 30.0) -> tuple[str,
 
     log_file = Path(log_file)
     log_file.parent.mkdir(parents=True, exist_ok=True)
-    # Pre-create the file so the tail loop's read_text works even if
-    # cloudflared hasn't logged anything yet.
-    log_file.touch()
+    # Truncate: cloudflared appends to --logfile, so leftover lines from a prior
+    # run would otherwise leave a stale trycloudflare URL in the file for us (or
+    # a later reader) to pick up. Start each run from an empty log.
+    log_file.write_text("")
 
     proc = spawn_managed(
         [
@@ -56,9 +92,9 @@ def start_tunnel(port: int, log_file: Path, timeout: float = 30.0) -> tuple[str,
             content = log_file.read_text(errors="replace")
         except OSError:
             content = ""
-        m = _URL_PATTERN.search(content)
-        if m:
-            return (m.group(0), proc.pid)
+        url = _extract_url(content)
+        if url:
+            return (url, proc.pid)
         time.sleep(0.2)
 
     # Timed out
@@ -75,6 +111,8 @@ def stop_tunnel(pid: int) -> None:
     """
     if pid <= 0:
         return
+    if not _proc_is_cloudflared(pid):
+        return  # pid reused by an unrelated process (e.g. after a reboot)
     try:
         os.killpg(pid, signal.SIGKILL)
     except OSError:

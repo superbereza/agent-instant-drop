@@ -54,6 +54,27 @@ def test_download_folder_streams_zip(client, drop_home, tmp_path):
     assert names == {"index.html", "assets/a.css"}
 
 
+def test_iter_zip_streams_in_chunks_not_one_blob(drop_home, tmp_path):
+    # #12: the zip is produced incrementally (a generator), so a big folder
+    # never buffers the whole archive in memory. We assert it yields more than
+    # one chunk and the concatenation is a valid zip with the published files.
+    _folder_page(tmp_path, "big")
+    page = storage.get_page_exact("big")
+    chunks = list(server._iter_zip(page))
+    assert len(chunks) >= 2                      # streamed, not one blob
+    blob = b"".join(chunks)
+    names = set(zipfile.ZipFile(io.BytesIO(blob)).namelist())
+    assert names == {"index.html", "assets/a.css"}
+
+
+def test_zip_sink_wrapped_as_non_seekable():
+    # The sink must not expose tell()/seek() — that is what makes ZipFile emit
+    # data descriptors and never seek back, so streaming stays correct.
+    sink = server._ZipSink()
+    assert not hasattr(sink, "seek")
+    assert not hasattr(sink, "tell")
+
+
 def test_download_folder_cyrillic_name_header_is_latin1_safe(client, drop_home, tmp_path):
     # Werkzeug encodes header values as latin-1 at socket write; a hand-built
     # Content-Disposition with a raw Cyrillic name would 500 on the real server
@@ -64,6 +85,20 @@ def test_download_folder_cyrillic_name_header_is_latin1_safe(client, drop_home, 
     cd = r.headers["Content-Disposition"]
     cd.encode("latin-1")               # must not raise
     assert "filename*=" in cd          # RFC 5987 extended name for the non-ascii name
+
+
+def test_zip_disposition_strips_quotes_from_ascii_fallback(drop_home):
+    # #6: a page name with a " must not break the quoted-string fallback
+    # (filename="a"b.zip"); the RFC 5987 filename* still carries the exact name.
+    cd = server._zip_disposition('a"b.zip')
+    cd.encode("latin-1")                          # header-safe
+    assert 'filename="ab.zip"' in cd              # quote stripped from fallback
+    assert "filename*=" in cd                     # exact name preserved here
+
+
+def test_zip_disposition_all_nonascii_name_has_fallback(drop_home):
+    cd = server._zip_disposition("отчёт.zip")
+    assert 'filename="' in cd and "filename*=" in cd
 
 
 def test_download_app_404(client, drop_home, tmp_path):
@@ -98,6 +133,6 @@ def test_download_password_page_gated_over_tunnel_only(client, drop_home, tmp_pa
     assert r.status_code == 200 and b"hello" in r.data
     # Over the tunnel: 401 without the cookie, 200 with it.
     assert client.get("/_download/p1", headers=_TUNNEL_HDR).status_code == 401
-    client.set_cookie("drop_auth_p1", auth.hash_password("pw"))
+    client.set_cookie("drop_auth_p1", auth.sign_cookie("page", f"p1:{auth.hash_password('pw')}"))
     r = client.get("/_download/p1", headers=_TUNNEL_HDR)
     assert r.status_code == 200 and b"hello" in r.data

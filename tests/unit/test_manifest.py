@@ -187,3 +187,60 @@ def test_iter_published_excludes_env_and_unlisted(tmp_path):
 def test_iter_published_no_manifest_returns_empty(tmp_path):
     (tmp_path / "index.html").write_text("x")
     assert manifest.iter_published(tmp_path) == []
+
+
+# --- Security hardening #3: ** honors its suffix; dotfiles/manifest never published ---
+
+def test_recursive_glob_honors_suffix():
+    pats = ["**/*.html"]
+    assert manifest.matches_manifest("index.html", pats) is True
+    assert manifest.matches_manifest("sub/deep/page.html", pats) is True
+    # The suffix after ** must be enforced — NOT "match everything".
+    assert manifest.matches_manifest("private/secret.txt", pats) is False
+    assert manifest.matches_manifest("notes.md", pats) is False
+
+
+def test_bare_double_star_still_matches_all():
+    assert manifest.matches_manifest("anything/at/all.xyz", ["**"]) is True
+
+
+def test_prefixed_recursive_glob():
+    pats = ["docs/**/*.html"]
+    assert manifest.matches_manifest("docs/a/b.html", pats) is True
+    assert manifest.matches_manifest("docs/x.html", pats) is True
+    assert manifest.matches_manifest("other/x.html", pats) is False
+
+
+def test_single_star_does_not_cross_directory():
+    assert manifest.matches_manifest("a.html", ["*.html"]) is True
+    assert manifest.matches_manifest("sub/a.html", ["*.html"]) is False
+
+
+def test_safe_path_never_serves_manifest_or_dotfiles(tmp_path):
+    base = tmp_path / "site"
+    (base / "sub").mkdir(parents=True)
+    (base / ".git").mkdir()
+    (base / "index.html").write_text("x")
+    (base / "sub" / "secret.txt").write_text("s")
+    (base / ".git" / "config").write_text("c")
+    (base / manifest.MANIFEST_FILE).write_text("**/*.html")
+    pats = ["**/*.html", "**"]  # even a greedy manifest must not expose these
+    # dotdir / dotfile / the manifest itself are hard-excluded regardless of pattern
+    assert manifest.safe_path(base, ".git/config", ["**"]) is None
+    assert manifest.safe_path(base, manifest.MANIFEST_FILE, ["**"]) is None
+    # a normal allowed file still resolves
+    assert manifest.safe_path(base, "index.html", pats) is not None
+
+
+def test_iter_published_excludes_dotfiles_and_manifest(tmp_path):
+    base = tmp_path / "site"
+    (base / ".git").mkdir(parents=True)
+    (base / "index.html").write_text("x")
+    (base / "private.txt").write_text("p")
+    (base / ".git" / "config").write_text("c")
+    (base / manifest.MANIFEST_FILE).write_text("**")
+    out = manifest.iter_published(base)
+    assert "index.html" in out
+    assert ".git/config" not in out
+    assert manifest.MANIFEST_FILE not in out
+    assert "private.txt" in out  # non-dot file, ** matches it (expected)

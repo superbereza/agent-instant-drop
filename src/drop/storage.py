@@ -8,12 +8,53 @@ once on first read.
 import json
 import os
 import shutil
+import threading
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
 
 from . import config
+
+# Serializes read-modify-write of pages.json. The in-process RLock covers
+# waitress's 8 server threads; the flock (below) extends that ACROSS processes,
+# so a `drop add`/`remove` CLI run and the server's Share-menu unshare can't lose
+# each other's write. atomic_write_text already prevents a torn file; this
+# prevents a lost update. (The mutators never nest, so neither lock re-enters.)
+_MUTATE_LOCK = threading.RLock()
+
+try:
+    import fcntl as _fcntl
+except ImportError:  # non-POSIX (e.g. Windows) — fall back to in-process only
+    _fcntl = None
+
+
+def _lock_path() -> Path:
+    return _drop_home() / "pages.lock"
+
+
+def _synchronized(fn):
+    """Run `fn` holding _MUTATE_LOCK and an exclusive flock on pages.lock, so its
+    load→modify→save is atomic against other mutators in this process AND in a
+    separate drop process on the same machine."""
+    def wrapper(*args, **kwargs):
+        with _MUTATE_LOCK:
+            if _fcntl is None:
+                return fn(*args, **kwargs)
+            lock = _lock_path()
+            lock.parent.mkdir(parents=True, exist_ok=True)
+            fd = os.open(lock, os.O_WRONLY | os.O_CREAT, 0o600)
+            try:
+                _fcntl.flock(fd, _fcntl.LOCK_EX)
+                return fn(*args, **kwargs)
+            finally:
+                try:
+                    _fcntl.flock(fd, _fcntl.LOCK_UN)
+                finally:
+                    os.close(fd)
+    wrapper.__name__ = fn.__name__
+    wrapper.__doc__ = fn.__doc__
+    return wrapper
 
 
 def _drop_home() -> Path:
@@ -121,6 +162,7 @@ def save_pages(pages: dict[str, Page]) -> None:
     utils.atomic_write_text(_pages_file(), json.dumps(envelope, indent=2))
 
 
+@_synchronized
 def add_page(page: Page) -> Page:
     """Persist a Page. Raises ValueError on duplicate non-empty name."""
     pages = load_pages()
@@ -149,6 +191,13 @@ def get_page(identifier: str) -> Page | None:
     return None
 
 
+def get_page_exact(page_id: str) -> Page | None:
+    """Get strictly by exact page_id (no prefix, no name). HTTP routes MUST use
+    this: the 16-char id is the capability, and prefix/name matching would let a
+    request enumerate every page. Prefix/name matching stays CLI-only."""
+    return load_pages().get(page_id)
+
+
 def matching_page_ids(identifier: str) -> list[str]:
     """All page_ids an identifier could refer to (exact id > prefix > name).
 
@@ -164,6 +213,7 @@ def matching_page_ids(identifier: str) -> list[str]:
     return [pid for pid, p in pages.items() if p.name == identifier]
 
 
+@_synchronized
 def remove_page(identifier: str) -> bool:
     """Remove by exact id, unique prefix, or name. Returns True if found."""
     pages = load_pages()
@@ -194,6 +244,7 @@ def list_pages() -> dict[str, Page]:
     return load_pages()
 
 
+@_synchronized
 def update_page(page: Page) -> Page:
     """Overwrite an existing page in place (same page_id → same URL). Enforces
     the same name-uniqueness rule as add_page (ignoring the page's own row)."""

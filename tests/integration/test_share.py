@@ -72,7 +72,7 @@ def test_share_requires_index_password_when_set(client, drop_home, tmp_path):
     h = auth.hash_password("idxpw")
     (Path(drop_home) / "index.hash").write_text(h)
     assert client.get("/_share/sx").status_code == 404          # no index cookie
-    client.set_cookie("drop_index_auth", h)
+    client.set_cookie("drop_index_auth", auth.sign_cookie("index", h))
     r = client.get("/_share/sx")
     assert r.status_code == 200 and r.json["password"] == "pw"   # with it, full access
 
