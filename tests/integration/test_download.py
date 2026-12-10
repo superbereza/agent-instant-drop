@@ -87,6 +87,20 @@ def test_download_folder_cyrillic_name_header_is_latin1_safe(client, drop_home, 
     assert "filename*=" in cd          # RFC 5987 extended name for the non-ascii name
 
 
+def test_zip_disposition_strips_quotes_from_ascii_fallback(drop_home):
+    # #6: a page name with a " must not break the quoted-string fallback
+    # (filename="a"b.zip"); the RFC 5987 filename* still carries the exact name.
+    cd = server._zip_disposition('a"b.zip')
+    cd.encode("latin-1")                          # header-safe
+    assert 'filename="ab.zip"' in cd              # quote stripped from fallback
+    assert "filename*=" in cd                     # exact name preserved here
+
+
+def test_zip_disposition_all_nonascii_name_has_fallback(drop_home):
+    cd = server._zip_disposition("отчёт.zip")
+    assert 'filename="' in cd and "filename*=" in cd
+
+
 def test_download_app_404(client, drop_home, tmp_path):
     _app_page(tmp_path, "app1")
     assert client.get("/_download/app1").status_code == 404

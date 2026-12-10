@@ -238,11 +238,18 @@ def _page_url(pid: str, page) -> str:
 
 def _app_url(pid: str, page) -> str:
     """The reachable URL for a running app page: its tunnel URL if it has one,
-    else the dashboard's own host at the app's port (matches `drop list`)."""
+    else the dashboard's own host at the app's port (matches `drop list`).
+
+    Over the public tunnel (external dashboard, OTP owner) an app without a
+    tunnel URL has no reachable address — return "" rather than an
+    `http://<public-domain>:<port>/` link that is dead, mixed-content-blocked,
+    and needlessly exposes the app's internal port."""
     from . import runtime, utils
     rt = runtime.get_runtime(pid)
     if rt.tunnel_url:
         return rt.tunnel_url
+    if _request_is_external():
+        return ""
     host = request.host.rsplit(":", 1)[0] if request else utils.detect_ip()
     return f"http://{host}:{page.port}/"
 
@@ -305,9 +312,11 @@ def _list_items(pages) -> str:
         label = page.name or pid
         url = _page_url(pid, page)
         desc = page.description or ""
+        name_html = (f'<a href="{html.escape(url)}">{html.escape(label)}</a>'
+                     if url else f'<span>{html.escape(label)}</span>')
         items.append(
             '<li style="display:flex;align-items:center;justify-content:space-between;gap:1em">'
-            f'<span><a href="{html.escape(url)}">{html.escape(label)}</a>'
+            f'<span>{name_html}'
             f"{' — ' + html.escape(desc) if desc else ''}</span>"
             f'{_card_ctls(pid, page.type == "static")}'
             "</li>"
@@ -355,14 +364,16 @@ def _render_gallery(pages, view: str, sort: str = "desc", extra_controls: str = 
                          'onerror="this.outerHTML=this.dataset.fallback">')
             else:
                 media = iframe
+            name_html = (f'<a href="{html.escape(url)}">{html.escape(label)}</a>'
+                         if url else f'<span>{html.escape(label)}</span>')
+            open_html = (f'<a class="open" href="{html.escape(url)}" '
+                         f'aria-label="{html.escape(label)}"></a>' if url else "")
             cards.append(
                 '<div class="card">'
                 '<div class="head" style="display:flex;align-items:flex-start;'
                 'justify-content:space-between;gap:.6em">'
-                f'<div><div class="name"><a href="{html.escape(url)}">'
-                f'{html.escape(label)}</a></div>{desc}</div>{trigger}</div>'
-                f'<div class="thumb">{media}'
-                f'<a class="open" href="{html.escape(url)}" aria-label="{html.escape(label)}"></a></div>'
+                f'<div><div class="name">{name_html}</div>{desc}</div>{trigger}</div>'
+                f'<div class="thumb">{media}{open_html}</div>'
                 "</div>"
             )
         body = '<div class="grid">' + "".join(cards) + "</div>"
@@ -952,6 +963,10 @@ def _zip_disposition(name: str) -> str:
     ascii)."""
     from urllib.parse import quote
     ascii_name = name.encode("ascii", "replace").decode("ascii")
+    # Strip quotes and control chars from the quoted-string fallback so a name
+    # containing a " can't break the header (filename="a"b.zip"); the RFC 5987
+    # filename* carries the exact name and is already pct-encoded/clean.
+    ascii_name = "".join(c for c in ascii_name if c.isprintable() and c != '"') or "download.zip"
     return (f'attachment; filename="{ascii_name}"; '
             f"filename*=UTF-8''{quote(name)}")
 

@@ -105,24 +105,48 @@ class RateLimiter:
 #     also needs the server key), and
 #   * constant-time verification that never raises on a malformed value.
 
+def _read_cookie_key(f: Path) -> bytes | None:
+    """A VALID (>= 32 byte) key from `f`, else None. `bytes.fromhex("")` returns
+    b"" without raising, so an empty / truncated / whitespace file would
+    otherwise yield a known-constant key an attacker could forge cookies
+    against — treat anything shorter than 32 bytes as absent."""
+    try:
+        raw = bytes.fromhex(f.read_text().strip())
+    except (OSError, ValueError):
+        return None
+    return raw if len(raw) >= 32 else None
+
+
 def _cookie_key() -> bytes:
     """Per-instance HMAC key (32 random bytes, mode 0600). Created on first use.
     Read fresh from $DROP_HOME so tests pointing elsewhere get their own key."""
     base = Path(os.environ.get("DROP_HOME") or Path.home() / ".drop")
     f = base / "cookie_key"
-    try:
-        return bytes.fromhex(f.read_text().strip())
-    except (OSError, ValueError):
-        pass
+    existing = _read_cookie_key(f)
+    if existing is not None:
+        return existing
     key = secrets.token_bytes(32)
     f.parent.mkdir(parents=True, exist_ok=True)
     try:
         fd = os.open(f, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     except FileExistsError:
-        try:
-            return bytes.fromhex(f.read_text().strip())
-        except (OSError, ValueError):
-            return key
+        # File exists. If it holds a valid key (another process won the normal
+        # create race), use it. If it is empty/short (crash mid-write, or a
+        # cold-start race where the winner hasn't written yet), it is NOT usable
+        # as a key — overwrite it atomically with a real one. We must NEVER
+        # return an empty/short key: that is a known constant and forgeable.
+        if _read_cookie_key(f) is None:
+            tmp = f.parent / f".cookie_key.{os.getpid()}.tmp"
+            try:
+                tfd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                try:
+                    os.write(tfd, key.hex().encode("ascii"))
+                finally:
+                    os.close(tfd)
+                os.replace(tmp, f)
+            except OSError:
+                pass
+        return _read_cookie_key(f) or key
     try:
         os.write(fd, key.hex().encode("ascii"))
     finally:

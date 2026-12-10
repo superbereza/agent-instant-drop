@@ -39,3 +39,29 @@ def test_cookie_key_is_0600(drop_home):
     auth.sign_cookie("x", "y")
     mode = (drop_home / "cookie_key").stat().st_mode & 0o777
     assert mode == 0o600
+
+
+def test_empty_cookie_key_file_regenerated_not_used(drop_home):
+    # #3: an empty/truncated cookie_key must NOT become a b"" (known-constant)
+    # HMAC key — it is treated as absent and a real 32-byte key is generated.
+    (drop_home / "cookie_key").write_text("")
+    key = auth._cookie_key()
+    assert len(key) >= 32
+    # A cookie signed now verifies (proves the regenerated key is used end-to-end).
+    tok = auth.sign_cookie("page", "pid:hash")
+    assert auth.verify_cookie("page", "pid:hash", tok, 900) is True
+
+
+def test_short_cookie_key_file_regenerated(drop_home):
+    (drop_home / "cookie_key").write_text("deadbeef")   # 4 bytes < 32
+    assert len(auth._cookie_key()) >= 32
+
+
+def test_read_cookie_key_rejects_short(drop_home):
+    f = drop_home / "k"
+    f.write_text("")
+    assert auth._read_cookie_key(f) is None
+    f.write_text("ab" * 16)      # exactly 16 bytes < 32
+    assert auth._read_cookie_key(f) is None
+    f.write_text("ab" * 32)      # 32 bytes → accepted
+    assert auth._read_cookie_key(f) is not None

@@ -299,3 +299,14 @@ def test_synchronized_preserves_name_and_doc():
     assert storage.add_page.__name__ == "add_page"
     assert storage.remove_page.__name__ == "remove_page"
     assert storage.update_page.__name__ == "update_page"
+
+
+# --- Security hardening #4: cross-process flock on mutators ---
+
+def test_mutation_takes_cross_process_lock(drop_home):
+    # #4: a mutator serializes across processes via an flock on pages.lock.
+    storage.add_page(storage.Page(page_id="lk1aaaaaaaaaaaaa", source=Path("/tmp/x"),
+                                   type="static"))
+    assert (drop_home / "pages.lock").exists()
+    # Mutation still succeeds while holding the lock (no self-deadlock).
+    assert storage.get_page_exact("lk1aaaaaaaaaaaaa") is not None

@@ -10,6 +10,7 @@ makes the bug architecturally impossible.
 import os
 import re
 import signal
+import subprocess
 import time
 from pathlib import Path
 
@@ -28,14 +29,30 @@ def _extract_url(content: str) -> str | None:
     return matches[-1] if matches else None
 
 
+def _has_proc() -> bool:
+    """True on Linux (procfs). macOS/BSD have no /proc — isolated for testing."""
+    return Path("/proc").is_dir()
+
+
 def _proc_is_cloudflared(pid: int) -> bool:
     """True if `pid` is (still) a cloudflared process — guards killpg against a
-    reused pid belonging to some unrelated process group after a reboot."""
+    reused pid belonging to some unrelated process group after a reboot.
+
+    Cross-platform: /proc on Linux, `ps` on macOS/BSD. Without the `ps` fallback
+    this returns False everywhere off Linux, which would make stop_tunnel a
+    silent no-op on the Mac and leak a live tunnel after `drop stop`."""
+    if _has_proc():
+        try:
+            with open(f"/proc/{pid}/cmdline", "rb") as f:
+                return b"cloudflared" in f.read()
+        except OSError:
+            return False
     try:
-        with open(f"/proc/{pid}/cmdline", "rb") as f:
-            return b"cloudflared" in f.read()
-    except OSError:
+        cp = subprocess.run(["ps", "-p", str(pid), "-o", "command="],
+                            capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
         return False
+    return cp.returncode == 0 and "cloudflared" in cp.stdout
 
 
 def start_tunnel(port: int, log_file: Path, timeout: float = 30.0) -> tuple[str, int] | None:

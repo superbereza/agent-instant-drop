@@ -16,18 +16,42 @@ from typing import Literal
 
 from . import config
 
-# Serializes read-modify-write of pages.json within the process (waitress runs
-# the server on 8 threads). atomic_write_text already prevents a torn file; this
-# prevents a concurrent add from clobbering a Share-menu unshare and vice versa.
+# Serializes read-modify-write of pages.json. The in-process RLock covers
+# waitress's 8 server threads; the flock (below) extends that ACROSS processes,
+# so a `drop add`/`remove` CLI run and the server's Share-menu unshare can't lose
+# each other's write. atomic_write_text already prevents a torn file; this
+# prevents a lost update. (The mutators never nest, so neither lock re-enters.)
 _MUTATE_LOCK = threading.RLock()
+
+try:
+    import fcntl as _fcntl
+except ImportError:  # non-POSIX (e.g. Windows) — fall back to in-process only
+    _fcntl = None
+
+
+def _lock_path() -> Path:
+    return _drop_home() / "pages.lock"
 
 
 def _synchronized(fn):
-    """Run `fn` holding _MUTATE_LOCK, so its load→modify→save is atomic against
-    other mutators in this process."""
+    """Run `fn` holding _MUTATE_LOCK and an exclusive flock on pages.lock, so its
+    load→modify→save is atomic against other mutators in this process AND in a
+    separate drop process on the same machine."""
     def wrapper(*args, **kwargs):
         with _MUTATE_LOCK:
-            return fn(*args, **kwargs)
+            if _fcntl is None:
+                return fn(*args, **kwargs)
+            lock = _lock_path()
+            lock.parent.mkdir(parents=True, exist_ok=True)
+            fd = os.open(lock, os.O_WRONLY | os.O_CREAT, 0o600)
+            try:
+                _fcntl.flock(fd, _fcntl.LOCK_EX)
+                return fn(*args, **kwargs)
+            finally:
+                try:
+                    _fcntl.flock(fd, _fcntl.LOCK_UN)
+                finally:
+                    os.close(fd)
     wrapper.__name__ = fn.__name__
     wrapper.__doc__ = fn.__doc__
     return wrapper

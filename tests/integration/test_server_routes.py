@@ -633,6 +633,17 @@ def test_app_url_prefers_tunnel(client, drop_home, tmp_path, monkeypatch):
         assert server._page_url("apptun", page) == "https://x.trycloudflare.com"
 
 
+def test_app_url_empty_when_external_without_tunnel(client, drop_home, tmp_path):
+    # #5: over the public tunnel an app with no tunnel_url has no reachable URL —
+    # _app_url returns "" (no dead http://<public-domain>:<port>/ link, no
+    # internal-port leak), rather than a broken mixed-content link.
+    storage.add_page(storage.Page(
+        page_id="appext", source=tmp_path / "a", type="app", port=7799))
+    with server.app.test_request_context("/", headers=_TUNNEL_HDR):
+        page = storage.get_page_exact("appext")
+        assert server._app_url("appext", page) == ""
+
+
 def test_gallery_uses_img_for_image_page(client, drop_home, tmp_path):
     img = tmp_path / "p.png"
     _write_png(img)

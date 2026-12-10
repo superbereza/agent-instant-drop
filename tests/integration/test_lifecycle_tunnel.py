@@ -73,6 +73,39 @@ def test_stop_tunnel_noop_on_zero(monkeypatch):
     assert called == []
 
 
+def test_proc_is_cloudflared_uses_ps_without_proc(monkeypatch):
+    # Regression: without /proc (macOS/BSD) the check must fall back to `ps`, not
+    # silently return False (which made stop_tunnel a no-op and leaked tunnels).
+    monkeypatch.setattr(tunnel, "_has_proc", lambda: False)
+
+    class _CP:
+        returncode = 0
+        stdout = "/opt/homebrew/bin/cloudflared tunnel --url http://localhost:9"
+    monkeypatch.setattr(tunnel.subprocess, "run", lambda *a, **k: _CP())
+    assert tunnel._proc_is_cloudflared(4321) is True
+
+
+def test_proc_is_cloudflared_ps_rejects_other_process(monkeypatch):
+    monkeypatch.setattr(tunnel, "_has_proc", lambda: False)
+
+    class _CP:
+        returncode = 0
+        stdout = "/usr/bin/python some_other_program"
+    monkeypatch.setattr(tunnel.subprocess, "run", lambda *a, **k: _CP())
+    assert tunnel._proc_is_cloudflared(4321) is False
+
+
+def test_stop_tunnel_kills_on_macos_sim(monkeypatch):
+    # With the ps fallback saying cloudflared, stop_tunnel must reach killpg
+    # (otherwise the Mac leaks a live tunnel after `drop stop`).
+    monkeypatch.setattr(tunnel, "_proc_is_cloudflared", lambda pid: True)
+    killed = []
+    monkeypatch.setattr(tunnel.os, "killpg", lambda pid, sig: killed.append(pid))
+    monkeypatch.setattr(tunnel.os, "waitpid", lambda *a: (0, 0))
+    tunnel.stop_tunnel(5551)
+    assert killed == [5551]
+
+
 def test_stop_tunnel_skips_non_cloudflared_pid(monkeypatch):
     # A reused pid that is NOT cloudflared (e.g. after a reboot) must not be
     # killpg'd — guards against nuking an unrelated process group.
