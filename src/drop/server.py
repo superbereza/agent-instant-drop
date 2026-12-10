@@ -922,6 +922,21 @@ def _og_document(page_id: str, page) -> str:
 _og_render_lock = threading.Lock()
 _og_failed: dict[str, float] = {}
 _OG_RETRY_SEC = 600.0
+_OG_FAILED_MAX = 1024  # hard cap so churn of transient pages can't leak memory
+
+
+def _og_mark_failed(pid: str, now: float) -> None:
+    """Record a failed render for `pid`, keeping the negative cache bounded:
+    drop entries past the retry window (dead weight — the guard no longer blocks
+    on them), then hard-cap by evicting the oldest. Called under the render
+    lock, so no concurrent mutation."""
+    for k in [k for k, t in _og_failed.items() if now - t >= _OG_RETRY_SEC]:
+        _og_failed.pop(k, None)
+    if len(_og_failed) >= _OG_FAILED_MAX:
+        for k in sorted(_og_failed, key=_og_failed.get)[
+                :len(_og_failed) - _OG_FAILED_MAX + 1]:
+            _og_failed.pop(k, None)
+    _og_failed[pid] = now
 
 
 def _og_ensure_thumb(page) -> None:
@@ -936,7 +951,7 @@ def _og_ensure_thumb(page) -> None:
         if thumbs.is_fresh(page):  # rendered by the request we raced
             return
         if thumbs.render(page, f"http://127.0.0.1:{_server_port()}") is None:
-            _og_failed[pid] = time.monotonic()
+            _og_mark_failed(pid, time.monotonic())
         else:
             _og_failed.pop(pid, None)
     finally:
