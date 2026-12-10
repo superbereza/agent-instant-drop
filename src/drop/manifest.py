@@ -6,6 +6,7 @@ and manifest membership.
 """
 
 import fnmatch
+import re
 from pathlib import Path
 
 
@@ -40,30 +41,74 @@ def load_manifest(directory: Path) -> list[str] | None:
     return [line.strip() for line in raw if line.strip() and not line.strip().startswith("#")]
 
 
+def _is_hidden(relative_path: str) -> bool:
+    """True for paths that are NEVER published whatever the manifest says: a
+    dot-prefixed *directory* component (`.git/`, `.ssh/`, `.github/`) or the
+    manifest file itself. A leaf dotfile that is not the manifest (e.g.
+    `.env.example`) is allowed — real env files are blocked separately by
+    `is_env_file`. This keeps a greedy pattern from sweeping in VCS metadata
+    or `.drop-publish`."""
+    parts = [p for p in relative_path.split("/") if p]
+    if not parts:
+        return False
+    if parts[-1] == MANIFEST_FILE:
+        return True
+    return any(part.startswith(".") for part in parts[:-1])
+
+
+def _glob_to_regex(pattern: str) -> re.Pattern:
+    """Translate a manifest glob to an anchored regex. `**` crosses directory
+    boundaries (`**/*.html` = any-depth .html; trailing `/**` also matches the
+    bare dir); a single `*`/`?` does not cross `/`."""
+    out, i, n = [], 0, len(pattern)
+    while i < n:
+        if pattern[i:i + 4] == "/**/":
+            out.append("/(?:.*/)?")        # dir, then any depth
+            i += 4
+        elif pattern[i:i + 3] == "/**" and i + 3 == n:
+            out.append("(?:/.*)?")         # trailing /** → the dir and all under it
+            i += 3
+        elif pattern[i:i + 3] == "**/":
+            out.append("(?:.*/)?")         # any number of leading dirs, incl none
+            i += 3
+        elif pattern[i:i + 2] == "**":
+            out.append(".*")
+            i += 2
+        elif pattern[i] == "*":
+            out.append("[^/]*")            # single segment — does not cross '/'
+            i += 1
+        elif pattern[i] == "?":
+            out.append("[^/]")
+            i += 1
+        else:
+            out.append(re.escape(pattern[i]))
+            i += 1
+    return re.compile("^" + "".join(out) + "$")
+
+
 def matches_manifest(relative_path: str, patterns: list[str]) -> bool:
     """Check if `relative_path` matches any pattern in `patterns`.
 
     Semantics:
-      - `**`            recursive: matches everything under the prefix (bare
-                        `**` matches every file).
-      - `*.html`        single-segment glob: matches only same-depth files, it
-                        does NOT cross `/` (so `*.html` will not silently
-                        publish `private/secret.html`).
+      - `**`            recursive: crosses `/` (bare `**` matches every file;
+                        `**/*.html` matches `*.html` at any depth; the suffix
+                        after `**` IS enforced).
+      - `*.html`        single-segment glob: same-depth only, does NOT cross `/`.
       - `dir` / `dir/`  directory prefix: matches everything beneath it.
+
+    Dot-prefixed paths (`.git/…`, the manifest file, env files) are never a
+    match — see `_is_hidden`.
     """
+    if _is_hidden(relative_path):
+        return False
     for pattern in patterns:
-        if "**" in pattern:
-            prefix = pattern.split("**")[0].rstrip("/")
-            if prefix == "":
-                return True  # bare ** (or **/...) → match everything
-            if relative_path == prefix or relative_path.startswith(prefix + "/"):
+        p = pattern.strip()
+        if not p:
+            continue
+        if "*" in p or "?" in p:
+            if _glob_to_regex(p).match(relative_path):
                 return True
-        elif fnmatch.fnmatch(relative_path, pattern) and \
-                relative_path.count("/") == pattern.count("/"):
-            # `*` must not cross a directory boundary: keep the glob anchored to
-            # the same depth as the pattern.
-            return True
-        elif relative_path.startswith(pattern.rstrip("/") + "/"):
+        elif relative_path == p or relative_path.startswith(p.rstrip("/") + "/"):
             return True
     return False
 
@@ -108,8 +153,11 @@ def safe_path(base: Path, requested: str, manifest: list[str] | None = None) -> 
         if is_env_file(full_path.name):
             return None
 
+        rel = full_path.relative_to(base_resolved).as_posix()
+        if _is_hidden(rel):
+            return None  # .git/, .drop-publish, dotfiles — never served
+
         if manifest is not None:
-            rel = str(full_path.relative_to(base_resolved))
             if not matches_manifest(rel, manifest):
                 return None
 
