@@ -590,6 +590,24 @@ def test_thumb_404_for_missing_page(client, drop_home):
     assert client.get("/_thumb/nope").status_code == 404
 
 
+def test_thumb_does_not_wait_on_busy_render(client, drop_home, tmp_path, monkeypatch):
+    # #10: /_thumb renders single-flight + non-blocking (shared guard with /_og).
+    # While a render holds the lock, a gallery card hitting /_thumb must NOT park
+    # a worker thread behind chromium — it 404s (gallery falls back to iframe).
+    from drop import thumbs
+    calls = []
+    monkeypatch.setattr(thumbs, "can_thumb", lambda page: True)
+    monkeypatch.setattr(thumbs, "is_fresh", lambda page: False)
+    monkeypatch.setattr(thumbs, "render", lambda page, base: calls.append(page.page_id))
+    storage.add_page(storage.Page(page_id="busyt", source=tmp_path / "x", type="static"))
+    assert server._og_render_lock.acquire(blocking=False)
+    try:
+        r = client.get("/_thumb/busyt")
+    finally:
+        server._og_render_lock.release()
+    assert r.status_code == 404 and calls == []   # no thread parked behind chromium
+
+
 def test_gallery_uses_img_for_image_page(client, drop_home, tmp_path):
     img = tmp_path / "p.png"
     _write_png(img)

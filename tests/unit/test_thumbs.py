@@ -88,6 +88,40 @@ def test_is_fresh_tracks_source_mtime(drop_home, tmp_path, monkeypatch):
     assert thumbs.is_fresh(page) is False
 
 
+def test_dir_source_mtime_is_memoized(drop_home, tmp_path, monkeypatch):
+    # #12: for a directory page, is_fresh()'s full-tree rglob is memoized for a
+    # short window, so a burst of hits can't become one tree-walk per request.
+    d = tmp_path / "folder"
+    (d / "sub").mkdir(parents=True)
+    (d / "sub" / "a.txt").write_text("x")
+    page = _page("dir1", d)
+    calls = []
+    real = thumbs._dir_mtime
+    monkeypatch.setattr(thumbs, "_dir_mtime", lambda src: calls.append(1) or real(src))
+    thumbs._dir_mtime_cache.clear()
+    thumbs._source_mtime(page)
+    thumbs._source_mtime(page)
+    thumbs._source_mtime(page)
+    assert len(calls) == 1, "rglob ran per hit instead of once in the TTL window"
+
+
+def test_dir_source_mtime_recomputes_after_ttl(drop_home, tmp_path, monkeypatch):
+    d = tmp_path / "folder2"
+    d.mkdir()
+    (d / "a.txt").write_text("x")
+    page = _page("dir2", d)
+    calls = []
+    real = thumbs._dir_mtime
+    monkeypatch.setattr(thumbs, "_dir_mtime", lambda src: calls.append(1) or real(src))
+    thumbs._dir_mtime_cache.clear()
+    t = [1000.0]
+    monkeypatch.setattr(thumbs.time, "monotonic", lambda: t[0])
+    thumbs._source_mtime(page)
+    t[0] += thumbs._DIR_MTIME_TTL + 1
+    thumbs._source_mtime(page)
+    assert len(calls) == 2
+
+
 def test_thumb_path_under_drop_home(drop_home):
     assert thumbs.thumb_path("abc").parent == drop_home / "thumbs"
 

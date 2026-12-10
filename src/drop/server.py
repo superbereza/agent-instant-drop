@@ -21,7 +21,8 @@ import zipfile
 from pathlib import Path
 
 import markdown
-from flask import Flask, Response, abort, g, make_response, request, send_file
+from flask import (Flask, Response, abort, g, make_response, request,
+                   send_file, stream_with_context)
 
 from . import config, storage, otp, thumbs, unfurl
 from .auth import (RateLimiter, verify_password, hash_password,
@@ -883,16 +884,55 @@ def serve_page(page_id: str, filepath: str):
     return send_file(str(target), mimetype=mime)
 
 
-def _zip_folder(page) -> bytes:
-    """In-memory zip of a folder page's published files (manifest rules)."""
+class _ZipSink:
+    """A write-only, non-seekable sink zipfile streams into. It exposes no
+    tell()/seek(), so ZipFile wraps it in its _Tellable shim, tracks the offset
+    itself and emits data descriptors — i.e. it never seeks back to patch local
+    headers, which is what lets us drain and yield bytes as they're produced."""
+    def __init__(self) -> None:
+        self._buf = bytearray()
+
+    def write(self, data) -> int:
+        self._buf += data
+        return len(data)
+
+    def flush(self) -> None:
+        pass
+
+    def take(self) -> bytes:
+        data = bytes(self._buf)
+        del self._buf[:]
+        return data
+
+
+def _iter_zip(page):
+    """Stream a folder page's published files as a zip, chunk by chunk, so a
+    large (or --public) folder never buffers the whole archive in memory —
+    bounding the per-request footprint regardless of folder size or hit rate."""
     m = load_manifest(page.source)
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+    sink = _ZipSink()
+    with zipfile.ZipFile(sink, "w", zipfile.ZIP_DEFLATED) as zf:
         for rel in iter_published(page.source):
             target = safe_path(page.source, rel, manifest=m)
             if target is not None and target.is_file():
                 zf.write(target, arcname=rel)
-    return buf.getvalue()
+            chunk = sink.take()
+            if chunk:
+                yield chunk
+    tail = sink.take()  # central directory, written on ZipFile.close()
+    if tail:
+        yield tail
+
+
+def _zip_disposition(name: str) -> str:
+    """A latin-1-safe Content-Disposition for a zip download. Werkzeug encodes
+    header values as latin-1 at socket write, so a raw non-ascii name would 500;
+    we give an ascii fallback plus the RFC 5987 extended name (pct-encoded, all
+    ascii)."""
+    from urllib.parse import quote
+    ascii_name = name.encode("ascii", "replace").decode("ascii")
+    return (f'attachment; filename="{ascii_name}"; '
+            f"filename*=UTF-8''{quote(name)}")
 
 
 @app.route("/_download/<page_id>")
@@ -908,11 +948,11 @@ def download_page(page_id: str):
         return gate
     src = page.source
     if src.is_dir():
-        # send_file handles RFC 5987 encoding + quoting of a non-ascii / quote-bearing
-        # name (a hand-built Content-Disposition would 500 under werkzeug's latin-1
-        # header encoding, e.g. a Cyrillic folder name).
-        return send_file(io.BytesIO(_zip_folder(page)), mimetype="application/zip",
-                         as_attachment=True, download_name=f"{page.name or page_id}.zip")
+        # Stream the zip (see _iter_zip) so a big/public folder can't balloon
+        # memory. Content-Disposition built latin-1-safe (see _zip_disposition).
+        resp = Response(stream_with_context(_iter_zip(page)), mimetype="application/zip")
+        resp.headers["Content-Disposition"] = _zip_disposition(f"{page.name or page_id}.zip")
+        return resp
     if not src.is_file():
         abort(404)
     return send_file(str(src), as_attachment=True, download_name=src.name)
@@ -931,11 +971,13 @@ def thumb(page_id: str):
     if page is None:
         abort(404)
     t = thumbs.thumb_path(page.page_id)  # resolved id, not the raw URL token
-    # Render a fresh thumb when we can; otherwise fall through to a cached PNG if
-    # one exists (a thumb built earlier survives the browser vanishing — disk-cleanup
-    # wipes the Playwright cache but ~/.drop/thumbs stays). 404 only when neither.
-    if not thumbs.is_fresh(page) and thumbs.can_thumb(page):
-        thumbs.render(page, f"http://127.0.0.1:{_server_port()}")
+    # Render a fresh thumb when we can, single-flight + non-blocking (shared guard
+    # with /_og) so a gallery full of cards can't pile chromium renders onto the
+    # worker threads. Otherwise fall through to a cached PNG if one exists (a thumb
+    # built earlier survives the browser vanishing — disk-cleanup wipes the
+    # Playwright cache but ~/.drop/thumbs stays). 404 only when neither; the gallery
+    # then shows the live iframe.
+    _ensure_thumb(page)
     if not t.exists():
         abort(404)
     resp = send_file(str(t), mimetype="image/png")
@@ -999,7 +1041,15 @@ def _og_mark_failed(pid: str, now: float) -> None:
     _og_failed[pid] = now
 
 
-def _og_ensure_thumb(page) -> None:
+def _ensure_thumb(page) -> None:
+    """Render a page's thumbnail on demand, single-flight and non-blocking.
+
+    Shared by /_og (public) and /_thumb (gallery). A request never parks behind
+    a running chromium render — if the lock is held it returns at once and the
+    caller serves a cached PNG or 404s (the gallery then shows the live iframe).
+    One render at a time across all pages, and a failed render is not retried for
+    _OG_RETRY_SEC — so a burst of gallery cards (or internet hits on /_og) can't
+    pile renders up on waitress's worker threads."""
     pid = page.page_id
     if thumbs.is_fresh(page) or not thumbs.can_thumb(page):
         return
@@ -1027,7 +1077,7 @@ def og_image(page_id: str):
     if page is None or page.type != "static" or _page_state(page) != "C":
         abort(404)
     t = thumbs.thumb_path(page.page_id)
-    _og_ensure_thumb(page)
+    _ensure_thumb(page)
     if not t.exists():
         abort(404)
     resp = send_file(str(t), mimetype="image/png")

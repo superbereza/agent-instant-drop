@@ -54,6 +54,27 @@ def test_download_folder_streams_zip(client, drop_home, tmp_path):
     assert names == {"index.html", "assets/a.css"}
 
 
+def test_iter_zip_streams_in_chunks_not_one_blob(drop_home, tmp_path):
+    # #12: the zip is produced incrementally (a generator), so a big folder
+    # never buffers the whole archive in memory. We assert it yields more than
+    # one chunk and the concatenation is a valid zip with the published files.
+    _folder_page(tmp_path, "big")
+    page = storage.get_page_exact("big")
+    chunks = list(server._iter_zip(page))
+    assert len(chunks) >= 2                      # streamed, not one blob
+    blob = b"".join(chunks)
+    names = set(zipfile.ZipFile(io.BytesIO(blob)).namelist())
+    assert names == {"index.html", "assets/a.css"}
+
+
+def test_zip_sink_wrapped_as_non_seekable():
+    # The sink must not expose tell()/seek() — that is what makes ZipFile emit
+    # data descriptors and never seek back, so streaming stays correct.
+    sink = server._ZipSink()
+    assert not hasattr(sink, "seek")
+    assert not hasattr(sink, "tell")
+
+
 def test_download_folder_cyrillic_name_header_is_latin1_safe(client, drop_home, tmp_path):
     # Werkzeug encodes header values as latin-1 at socket write; a hand-built
     # Content-Disposition with a raw Cyrillic name would 500 on the real server
