@@ -15,13 +15,15 @@ import html
 import io
 import mimetypes
 import os
+import threading
+import time
 import zipfile
 from pathlib import Path
 
 import markdown
-from flask import Flask, Response, abort, make_response, request, send_file
+from flask import Flask, Response, abort, g, make_response, request, send_file
 
-from . import config, storage, otp, thumbs
+from . import config, storage, otp, thumbs, unfurl
 from .auth import RateLimiter, verify_password, hash_password, generate_password
 from .manifest import iter_published, load_manifest, safe_path
 from .assets import (
@@ -44,6 +46,8 @@ from .assets import (
     _CODE_INPUT,
     _CONTINUE_BTN,
     _OTP_EXTRA,
+    _OG_PAGE,
+    _OG_IMAGE_META,
 )
 
 
@@ -705,12 +709,41 @@ def _gate_page(page, page_id: str):
     return None
 
 
+@app.after_request
+def _vary_on_ua(resp):
+    """A public page answers a crawler with the og card and a human with the
+    content, so caches must key it on User-Agent."""
+    if g.get("unfurl_vary"):
+        resp.vary.add("User-Agent")
+    return resp
+
+
 @app.route("/p/<page_id>/", defaults={"filepath": ""})
 @app.route("/p/<page_id>/<path:filepath>")
 def serve_page(page_id: str, filepath: str):
     page = storage.get_page(page_id)
     if page is None or page.type != "static":
         abort(404)
+
+    # Unfurl: a public page (state C) fetched over the tunnel records its UA in
+    # the tuning tally; a known link-preview crawler gets the og card instead of
+    # the content. Everyone else falls through unchanged (humans get the bytes).
+    # Only the page root becomes the card: a folder page's sub-assets (its own
+    # images, CSS — e.g. fetched by slack-imgproxy) are served as real bytes.
+    if _request_is_external() and _page_state(page) == "C":
+        g.unfurl_vary = True  # the response depends on the UA (card vs content)
+        ua = request.headers.get("User-Agent", "")
+        is_bot = unfurl.is_crawler(ua)
+        unfurl.record_ua(ua, is_bot)
+        at_root = filepath.rstrip("/") in ("", page.name)
+        if is_bot and at_root:
+            resp = make_response(_og_document(page_id, page), 200)
+            resp.headers["Content-Type"] = "text/html; charset=utf-8"
+            # private: a shared cache (CF cache-everything, a proxy) must never
+            # hand this card to a human in place of the content.
+            resp.headers["Cache-Control"] = "private, max-age=300"
+            resp.headers["Vary"] = "User-Agent"
+            return resp
 
     # Read-access gate (tailnet-only 404 + password/OTP login over the tunnel),
     # shared with download_page.
@@ -847,6 +880,83 @@ def thumb(page_id: str):
         abort(404)
     resp = send_file(str(t), mimetype="image/png")
     resp.headers["Cache-Control"] = "max-age=60"
+    resp.set_etag(str(int(t.stat().st_mtime)))
+    return resp
+
+
+def _public_base() -> str:
+    """Absolute https base for public (unfurl) URLs: the managed/quick tunnel
+    base, else the request host. Always https — behind cloudflared Flask sees
+    plain http, but the public edge is TLS-only."""
+    base = _external_base() or ("https://" + request.host)
+    if base.startswith("http://"):
+        base = "https://" + base[len("http://"):]
+    return base.rstrip("/")
+
+
+def _og_thumb_available(page) -> bool:
+    """A preview image can be served for the page (renderable now, or cached)."""
+    return thumbs.thumbable_for_display(page)
+
+
+def _og_document(page_id: str, page) -> str:
+    """The link-preview card (og:* + twitter:*) for a public page."""
+    base = _public_base()
+    esc = html.escape
+    image_meta = ""
+    if _og_thumb_available(page):
+        image_meta = _OG_IMAGE_META.format(image=esc(f"{base}/_og/{page.page_id}.png"))
+    return _OG_PAGE.format(
+        title=esc(page.name or page.page_id),
+        description=esc(page.description or "Shared with drop"),
+        url=esc(base + _page_suffix(page.page_id, page)),
+        image_meta=image_meta,
+        twitter_card="summary_large_image" if image_meta else "summary",
+    )
+
+
+# /_og is unauthenticated, so its on-demand render must not be a lever for the
+# internet: one render at a time across all pages, a request never parks behind
+# a running render (it gets the cached PNG or a 404), and a failed render is not
+# retried for _OG_RETRY_SEC (else every hit would relaunch chromium).
+_og_render_lock = threading.Lock()
+_og_failed: dict[str, float] = {}
+_OG_RETRY_SEC = 600.0
+
+
+def _og_ensure_thumb(page) -> None:
+    pid = page.page_id
+    if thumbs.is_fresh(page) or not thumbs.can_thumb(page):
+        return
+    if time.monotonic() - _og_failed.get(pid, float("-inf")) < _OG_RETRY_SEC:
+        return
+    if not _og_render_lock.acquire(blocking=False):
+        return
+    try:
+        if thumbs.is_fresh(page):  # rendered by the request we raced
+            return
+        if thumbs.render(page, f"http://127.0.0.1:{_server_port()}") is None:
+            _og_failed[pid] = time.monotonic()
+        else:
+            _og_failed.pop(pid, None)
+    finally:
+        _og_render_lock.release()
+
+
+@app.route("/_og/<page_id>.png")
+def og_image(page_id: str):
+    """Public preview image for link-preview cards. Unlike /_thumb there is no
+    OTP gate — but it serves ONLY public (state C) static pages; any other page
+    404s on tailnet and tunnel alike, so a private page's thumb never leaks."""
+    page = storage.get_page(page_id)
+    if page is None or page.type != "static" or _page_state(page) != "C":
+        abort(404)
+    t = thumbs.thumb_path(page.page_id)
+    _og_ensure_thumb(page)
+    if not t.exists():
+        abort(404)
+    resp = send_file(str(t), mimetype="image/png")
+    resp.headers["Cache-Control"] = "public, max-age=60"
     resp.set_etag(str(int(t.stat().st_mtime)))
     return resp
 

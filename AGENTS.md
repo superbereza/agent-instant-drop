@@ -59,6 +59,10 @@ drop index-otp --on                     # enrol a master TOTP: show QR + otpauth
 # apps none; tailnet-only /_download/<id>. Dashboard sorts by date (Newest/Oldest,
 # ?sort=). Dashboard + injected bar follow the browser/OS dark theme; the bar also
 # adapts to the host page's background.
+drop unfurl                             # UA tally of external hits on --public pages (--reset clears)
+# → a --public page unfurls into a link-preview card (og:title/description/image)
+#   for known crawler UAs over the tunnel; humans get the real bytes. /_og/<id>.png
+#   = its public thumbnail (public pages only).
 drop logs <name>                        # tail an app's log
 drop stop <name>                        # stop one running app
 drop remove <id>                        # remove a page
