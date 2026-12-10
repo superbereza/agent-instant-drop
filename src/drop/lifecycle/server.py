@@ -46,6 +46,37 @@ def _clear_pid() -> None:
         p.unlink()
 
 
+def read_configured_port() -> int | None:
+    """The port the server is already configured for (systemd.env DROP_PORT), or
+    None. `drop start` with no --port uses this so it never silently resets a
+    customized port to the default and breaks the running unit + tunnel (on this
+    machine the service is 8090; the default 8080 is a legacy apache)."""
+    env_file = _drop_base() / "systemd.env"
+    try:
+        for line in env_file.read_text().splitlines():
+            if line.strip().startswith("DROP_PORT="):
+                return int(line.split("=", 1)[1].strip())
+    except (OSError, ValueError):
+        return None
+    return None
+
+
+def _tunnel_pid_file() -> Path:
+    return _drop_base() / "server.tunnel.pid"
+
+
+def _save_tunnel_pid(pid: int) -> None:
+    _tunnel_pid_file().write_text(str(pid))
+
+
+def _load_tunnel_pid() -> int:
+    p = _tunnel_pid_file()
+    try:
+        return int(p.read_text().strip())
+    except (OSError, ValueError):
+        return 0
+
+
 def _drop_base() -> Path:
     base = Path(os.environ.get("DROP_HOME") or Path.home() / ".drop")
     base.mkdir(parents=True, exist_ok=True)
@@ -143,7 +174,8 @@ def start_server(*, port: int, host: str, no_tunnel: bool) -> StartResult:
                        / "logs" / "server.tunnel.log")
         result = tunnel_mod.start_tunnel(port, log_file=tunnel_log)
         if result:
-            url, _pid = result
+            url, tun_pid = result
+            _save_tunnel_pid(tun_pid)  # so stop_server can reap it (no orphan)
             _write_server_meta(bind_host, port, tunnel_url=url)
             return StartResult(url=url, warnings=["tunneled via cloudflared"])
 
@@ -169,3 +201,9 @@ def stop_server() -> None:
         except OSError:
             pass
     _clear_pid()
+    # Reap the quick tunnel too — otherwise cloudflared keeps running and its
+    # trycloudflare URL stays live (and leaks) after the server is gone.
+    tun_pid = _load_tunnel_pid()
+    if tun_pid > 0:
+        tunnel_mod.stop_tunnel(tun_pid)
+    _tunnel_pid_file().unlink(missing_ok=True)

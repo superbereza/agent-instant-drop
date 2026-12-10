@@ -451,6 +451,14 @@ def cmd_remove(args) -> int:
             hint="Use a longer prefix or the full id: "
                  + ", ".join(m[:8] for m in matches),
         )
+    # Stop a running app first — otherwise removing the record orphans the app
+    # process, its basic-auth proxy and cloudflared, leaving the tunnel URL live.
+    page = storage.get_page(args.id)
+    if page is not None and page.type == "app":
+        try:
+            app_lifecycle.stop_app(page)
+        except Exception:
+            pass
     if storage.remove_page(args.id):
         print(f"Removed: {args.id}")
         return 0
@@ -858,8 +866,11 @@ def cmd_start(args) -> int:
             no_tunnel=getattr(args, 'no_tunnel', False),
         )
         return _print_start_result(result)
-    # No name → start static server
-    port = args.port or config.DEFAULT_SERVER_PORT
+    # No name → start static server. Preserve the already-configured port when
+    # --port isn't given, so `drop start` never resets a customized port to the
+    # default and breaks the running unit/tunnel.
+    port = (args.port or server_lifecycle.read_configured_port()
+            or config.DEFAULT_SERVER_PORT)
     host = args.host or utils.detect_ip()
     result = server_lifecycle.start_server(
         port=port, host=host, no_tunnel=getattr(args, 'no_tunnel', False),

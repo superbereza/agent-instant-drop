@@ -137,3 +137,50 @@ def test_republish_asking_external_on_tailnet_page_errors(drop_home, tmp_path):
     f.write_text("x")
     assert cli.cmd_add(_add_args(f)) == 0                       # tailnet-only
     assert cli.cmd_add(_add_args(f, external=True)) != 0        # mismatch → error
+
+
+# --- Security hardening Group F (lifecycle correctness) ---
+
+def test_cmd_remove_stops_running_app_first(drop_home, monkeypatch, capsys):
+    # #7: removing an app page must stop the app (process + proxy + tunnel)
+    # before deleting the record, or they orphan with the tunnel URL still live.
+    storage.add_page(storage.Page(
+        page_id="app9", source=Path("/tmp/x"), type="app", name="app9", port=7777,
+    ))
+    stopped = []
+    monkeypatch.setattr(cli.app_lifecycle, "stop_app", lambda page: stopped.append(page.page_id))
+    rc = cli.cmd_remove(SimpleNamespace(id="app9"))
+    assert rc == 0
+    assert stopped == ["app9"]
+    assert storage.load_pages() == {}
+
+
+def test_cmd_remove_static_page_does_not_call_stop_app(drop_home, monkeypatch):
+    # A static page has no app to stop — stop_app must not be invoked.
+    storage.add_page(storage.Page(page_id="st9", source=Path("/tmp/x"), type="static"))
+    called = []
+    monkeypatch.setattr(cli.app_lifecycle, "stop_app", lambda page: called.append(page.page_id))
+    assert cli.cmd_remove(SimpleNamespace(id="st9")) == 0
+    assert called == []
+
+
+def test_cmd_start_reuses_configured_port(drop_home, monkeypatch):
+    # #9: `drop start` with no --port reuses the configured port, not the default.
+    (drop_home / "systemd.env").write_text("DROP_PORT=8090\n")
+    seen = {}
+    monkeypatch.setattr(cli.utils, "detect_ip", lambda *a, **k: "1.2.3.4")
+    monkeypatch.setattr(cli.server_lifecycle, "start_server",
+                        lambda **kw: seen.update(kw) or SimpleNamespace(error=None, url="http://x/"))
+    rc = cli.cmd_start(SimpleNamespace(name=None, port=None, host=None, no_tunnel=True))
+    assert rc == 0
+    assert seen["port"] == 8090
+
+
+def test_cmd_start_explicit_port_wins(drop_home, monkeypatch):
+    (drop_home / "systemd.env").write_text("DROP_PORT=8090\n")
+    seen = {}
+    monkeypatch.setattr(cli.utils, "detect_ip", lambda *a, **k: "1.2.3.4")
+    monkeypatch.setattr(cli.server_lifecycle, "start_server",
+                        lambda **kw: seen.update(kw) or SimpleNamespace(error=None, url="http://x/"))
+    assert cli.cmd_start(SimpleNamespace(name=None, port=9191, host=None, no_tunnel=True)) == 0
+    assert seen["port"] == 9191

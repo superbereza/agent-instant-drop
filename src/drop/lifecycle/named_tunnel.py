@@ -299,28 +299,36 @@ def claim(name: str | None = None, zone: str = DEFAULT_ZONE,
 def release() -> Result:
     r = Result()
     st = read_state()
+    if not st:
+        # No claim on record: don't tear down a drop-tunnel.service / pin the
+        # owner may have configured by hand — only `claim` state authorizes it.
+        r.steps.append("no managed-tunnel claim to release — nothing removed")
+        return r
     remove_service()
     r.steps.append("service removed")
-    if st:
-        name, fqdn, zone = st.get("name"), st.get("fqdn"), st.get("zone")
-        r.name, r.fqdn = name, fqdn
-        try:
-            cert = _cert_path()
-            if cert.exists() and fqdn and zone:
-                z, tok = cf_dns.credentials(cert)
-                cf_dns.delete_cname(fqdn, z, tok)
-                r.steps.append(f"dns {fqdn} removed")
-        except Exception as e:  # best-effort; never block the rest
-            r.steps.append(f"dns delete skipped: {e}")
-        cf = utils.find_cloudflared()
-        if cf and name:
-            _run([cf, "tunnel", "delete", name])
+    name, fqdn, zone = st.get("name"), st.get("fqdn"), st.get("zone")
+    r.name, r.fqdn = name, fqdn
+    try:
+        cert = _cert_path()
+        if cert.exists() and fqdn and zone:
+            z, tok = cf_dns.credentials(cert)
+            cf_dns.delete_cname(fqdn, z, tok)
+            r.steps.append(f"dns {fqdn} removed")
+    except Exception as e:  # best-effort; never block the rest
+        r.steps.append(f"dns delete skipped: {e}")
+    cf = utils.find_cloudflared()
+    if cf and name:
+        cp = _run([cf, "tunnel", "delete", name])
+        if getattr(cp, "returncode", 1) == 0:
             r.steps.append(f"tunnel {name} deleted")
-        if name:
-            try:
-                (_cf_dir() / f"{name}.yml").unlink()
-            except OSError:
-                pass
+        else:
+            r.steps.append(f"tunnel {name} delete failed (rc "
+                           f"{getattr(cp, 'returncode', '?')})")
+    if name:
+        try:
+            (_cf_dir() / f"{name}.yml").unlink()
+        except OSError:
+            pass
     try:
         (_drop_home() / "managed_tunnel").unlink()
     except OSError:

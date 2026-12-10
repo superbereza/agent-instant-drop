@@ -8,12 +8,29 @@ once on first read.
 import json
 import os
 import shutil
+import threading
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
 
 from . import config
+
+# Serializes read-modify-write of pages.json within the process (waitress runs
+# the server on 8 threads). atomic_write_text already prevents a torn file; this
+# prevents a concurrent add from clobbering a Share-menu unshare and vice versa.
+_MUTATE_LOCK = threading.RLock()
+
+
+def _synchronized(fn):
+    """Run `fn` holding _MUTATE_LOCK, so its load→modify→save is atomic against
+    other mutators in this process."""
+    def wrapper(*args, **kwargs):
+        with _MUTATE_LOCK:
+            return fn(*args, **kwargs)
+    wrapper.__name__ = fn.__name__
+    wrapper.__doc__ = fn.__doc__
+    return wrapper
 
 
 def _drop_home() -> Path:
@@ -121,6 +138,7 @@ def save_pages(pages: dict[str, Page]) -> None:
     utils.atomic_write_text(_pages_file(), json.dumps(envelope, indent=2))
 
 
+@_synchronized
 def add_page(page: Page) -> Page:
     """Persist a Page. Raises ValueError on duplicate non-empty name."""
     pages = load_pages()
@@ -171,6 +189,7 @@ def matching_page_ids(identifier: str) -> list[str]:
     return [pid for pid, p in pages.items() if p.name == identifier]
 
 
+@_synchronized
 def remove_page(identifier: str) -> bool:
     """Remove by exact id, unique prefix, or name. Returns True if found."""
     pages = load_pages()
@@ -201,6 +220,7 @@ def list_pages() -> dict[str, Page]:
     return load_pages()
 
 
+@_synchronized
 def update_page(page: Page) -> Page:
     """Overwrite an existing page in place (same page_id → same URL). Enforces
     the same name-uniqueness rule as add_page (ignoring the page's own row)."""

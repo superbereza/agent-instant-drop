@@ -59,6 +59,36 @@ def test_start_server_systemd_enables_for_reboot(drop_home, monkeypatch):
     assert any(c[:4] == ["systemctl", "--user", "restart", "drop.service"] for c in calls), calls
 
 
+def test_read_configured_port_from_systemd_env(drop_home):
+    # #9: `drop start` with no --port must reuse the already-configured port
+    # (DROP_PORT in systemd.env), not silently reset to the 8080 default and
+    # break the running unit + its tunnel.
+    (drop_home / "systemd.env").write_text("DROP_PORT=8090\n")
+    assert server.read_configured_port() == 8090
+
+
+def test_read_configured_port_none_when_absent(drop_home):
+    assert server.read_configured_port() is None
+
+
+def test_read_configured_port_none_on_garbage(drop_home):
+    (drop_home / "systemd.env").write_text("DROP_PORT=notanumber\n")
+    assert server.read_configured_port() is None
+
+
+def test_stop_server_reaps_tunnel(drop_home, monkeypatch):
+    # #22: the PID-fallback stop must reap a saved quick-tunnel pid, so
+    # cloudflared (and its live trycloudflare URL) doesn't leak after stop.
+    monkeypatch.setattr("drop.lifecycle.server.has_systemd", lambda: False)
+    monkeypatch.setattr("drop.lifecycle.server._load_pid", lambda: 0)
+    server._save_tunnel_pid(44441)
+    killed = []
+    monkeypatch.setattr(server.tunnel_mod, "stop_tunnel", lambda pid: killed.append(pid))
+    server.stop_server()
+    assert killed == [44441]
+    assert not server._tunnel_pid_file().exists()
+
+
 @pytest.mark.integration
 def test_stop_server_clears_pid(drop_home, free_port, monkeypatch):
     monkeypatch.setattr("drop.lifecycle.server.has_systemd", lambda: False)

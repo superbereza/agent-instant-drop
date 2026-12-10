@@ -44,6 +44,45 @@ def fake_app(free_port):
 
 # Unit-ish — does not need cloudflared, only checks find/log behavior
 
+def test_extract_url_returns_last_match():
+    # #18: the log is appended across runs, so an earlier run's dead URL stays
+    # in the file. _extract_url must return the CURRENT (last) one, not the first.
+    content = (
+        "2026-01-01 boot https://old-dead-tunnel.trycloudflare.com started\n"
+        "... reconnecting ...\n"
+        "2026-01-02 https://fresh-live-tunnel.trycloudflare.com now serving\n"
+    )
+    assert tunnel._extract_url(content) == "https://fresh-live-tunnel.trycloudflare.com"
+
+
+def test_extract_url_none_when_absent():
+    assert tunnel._extract_url("no url here at all") is None
+
+
+def test_proc_is_cloudflared_false_for_dead_pid():
+    # A pid that is reliably not a running process → no /proc/<pid>/cmdline.
+    assert tunnel._proc_is_cloudflared(2147483647) is False
+
+
+def test_stop_tunnel_noop_on_zero(monkeypatch):
+    # pid 0 / negative must never reach killpg.
+    called = []
+    monkeypatch.setattr(tunnel.os, "killpg", lambda *a: called.append(a))
+    tunnel.stop_tunnel(0)
+    tunnel.stop_tunnel(-1)
+    assert called == []
+
+
+def test_stop_tunnel_skips_non_cloudflared_pid(monkeypatch):
+    # A reused pid that is NOT cloudflared (e.g. after a reboot) must not be
+    # killpg'd — guards against nuking an unrelated process group.
+    called = []
+    monkeypatch.setattr(tunnel, "_proc_is_cloudflared", lambda pid: False)
+    monkeypatch.setattr(tunnel.os, "killpg", lambda *a: called.append(a))
+    tunnel.stop_tunnel(12345)
+    assert called == []
+
+
 def test_start_tunnel_returns_none_when_no_cloudflared(tmp_path, monkeypatch):
     monkeypatch.setenv("DROP_HOME", str(tmp_path))
     monkeypatch.delenv("DROP_CLOUDFLARED_BIN", raising=False)
