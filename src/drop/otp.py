@@ -27,6 +27,11 @@ def _otp_file() -> Path:
     return base / "index_otp"
 
 
+def _pending_file() -> Path:
+    base = Path(os.environ.get("DROP_HOME") or Path.home() / ".drop")
+    return base / "index_otp.pending"
+
+
 def read_secret() -> str | None:
     """The base32 TOTP secret, or None when OTP is not enrolled."""
     f = _otp_file()
@@ -65,8 +70,55 @@ def enable() -> str:
     return secret
 
 
+def read_pending() -> str | None:
+    """The pending (not-yet-confirmed) enrollment secret, or None."""
+    f = _pending_file()
+    if not f.exists():
+        return None
+    try:
+        s = f.read_text().strip()
+    except OSError:
+        return None
+    return s or None
+
+
+def begin_enroll() -> str:
+    """Start (or resume) enrollment: write a *pending* secret — shown as a QR to
+    scan — that is NOT active until confirm_enroll() verifies a code against it.
+    Idempotent: reopening returns the same pending secret, so the QR stays stable."""
+    pending = read_pending()
+    if pending:
+        return pending
+    secret = pyotp.random_base32()
+    f = _pending_file()
+    f.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(f, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(fd, (secret + "\n").encode("utf-8"))
+    finally:
+        os.close(fd)
+    return secret
+
+
+def confirm_enroll(code: str) -> bool:
+    """Verify `code` against the pending secret; on success promote it to the
+    active secret (atomic rename) and clear the pending file. Returns success.
+    A bad code leaves the pending enrollment in place so the owner can retry."""
+    pending = read_pending()
+    if not pending or not verify(code, pending):
+        return False
+    _otp_file().parent.mkdir(parents=True, exist_ok=True)
+    os.replace(_pending_file(), _otp_file())  # atomic; preserves the 0600 mode
+    return True
+
+
+def cancel_enroll() -> None:
+    _pending_file().unlink(missing_ok=True)
+
+
 def disable() -> None:
     _otp_file().unlink(missing_ok=True)
+    cancel_enroll()
 
 
 def verify(code: str, secret: str | None = None) -> bool:

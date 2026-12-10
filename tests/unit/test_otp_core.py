@@ -22,6 +22,46 @@ def test_read_secret_none_when_absent(drop_home):
     assert not otp.is_enabled()
 
 
+def test_begin_enroll_is_pending_not_active(drop_home):
+    s = otp.begin_enroll()
+    assert s
+    assert otp.read_pending() == s
+    assert not otp.is_enabled()          # not active until confirmed
+    assert otp.read_secret() is None
+
+
+def test_begin_enroll_idempotent(drop_home):
+    assert otp.begin_enroll() == otp.begin_enroll()  # stable QR while pending
+
+
+def test_confirm_enroll_valid_code_promotes(drop_home):
+    s = otp.begin_enroll()
+    code = pyotp.TOTP(s).now()
+    assert otp.confirm_enroll(code) is True
+    assert otp.is_enabled()
+    assert otp.read_secret() == s
+    assert otp.read_pending() is None     # pending cleared on promote
+
+
+def test_confirm_enroll_bad_code_leaves_pending_inactive(drop_home):
+    s = otp.begin_enroll()
+    bad = "000000" if pyotp.TOTP(s).now() != "000000" else "111111"
+    assert otp.confirm_enroll(bad) is False
+    assert not otp.is_enabled()
+    assert otp.read_pending() == s        # still pending, can retry
+
+
+def test_confirm_enroll_without_pending_is_false(drop_home):
+    assert otp.confirm_enroll("123456") is False
+
+
+def test_cancel_enroll_clears_pending(drop_home):
+    otp.begin_enroll()
+    otp.cancel_enroll()
+    assert otp.read_pending() is None
+    assert not otp.is_enabled()
+
+
 def test_enable_idempotent(drop_home):
     assert otp.enable() == otp.enable()
 

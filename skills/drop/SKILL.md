@@ -131,8 +131,11 @@ your tailnet); `--clear` returns to free tailnet enumeration.
   is an **owner-bypass**: entering it opens **any** `--external`/`--public` page without
   that page's password (the page login form grows an "or a code" field only while the
   secret is enrolled). A correct code sets a **7-day** cookie. Enrol from the terminal
-  (QR + `otpauth://` for 1Password / Google Authenticator) or from the tailnet
-  dashboard's **External access (OTP)** control. `--off` reverts to the dashboard being
+  (QR + `otpauth://` for 1Password / Google Authenticator; the CLI `--on` enables
+  immediately) or from the tailnet dashboard's **External access (OTP)** control —
+  which requires **confirming a code** before it turns on (scan → enter a code →
+  on, guarding against a mis-scanned secret) and then shows the **external connect
+  link** (the public tunnel dashboard URL) to open/share. `--off` reverts to the dashboard being
   tailnet-only (404 over the tunnel). **Management (/_share) and Download stay
   tailnet-only** even with OTP on — the external dashboard is read/preview; tailnet-only
   pages stay 404 externally regardless.
