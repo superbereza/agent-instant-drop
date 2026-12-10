@@ -122,7 +122,13 @@ def _from_served_page() -> bool:
     """True when this request was initiated by a served page (its Referer path
     is `/p/<id>/…`). Management POSTs must come from the dashboard, not from page
     content — this blocks a published page's JS, and the /_og chromium render of
-    it, from driving /_share or /_index-otp (same-origin though they are)."""
+    it, from driving /_share or /_index-otp (same-origin though they are).
+
+    NOTE (whole-branch review #1, tracked follow-up): this fails OPEN on a
+    missing/forged Referer — a hostile page using referrerPolicy:no-referrer can
+    still reach management. Closing that fully needs an origin split (ruled out
+    in R3) or a dashboard-only CSRF token; only matters when untrusted content is
+    published. `drop index-path --random` mitigates in the meantime."""
     from urllib.parse import urlparse
     ref = request.headers.get("Referer")
     if ref:
