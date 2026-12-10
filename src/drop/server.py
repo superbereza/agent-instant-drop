@@ -422,7 +422,8 @@ def _otp_control() -> str:
     toggle enrollment, reveal the QR + otpauth:// string + secret for 1Password
     / Google Authenticator."""
     on = "1" if otp.is_enabled() else ""
-    return _OTP_CONTROL.replace("__ON__", on)
+    return (_OTP_CONTROL.replace("__ON__", on)
+            .replace("__CONNECT__", html.escape(_otp_connect_url(), quote=True)))
 
 
 
@@ -563,17 +564,32 @@ def index_otp_endpoint():
     when one is set."""
     if _request_is_external() or not _management_allowed():
         abort(404)
-    action = (request.get_json(silent=True) or {}).get("action", "")
+    data = request.get_json(silent=True) or {}
+    action = data.get("action", "")
     if action == "off":
         otp.disable()
         return make_response({"enabled": False}, 200)
-    if action == "on":
+    if action == "begin":
+        # Start enrollment: hand back a *pending* secret to scan. OTP is NOT
+        # active yet — the owner must confirm a code from their authenticator
+        # (guards against enabling with a mis-scanned secret).
         import socket
-        secret = otp.enable()
+        secret = otp.begin_enroll()
         uri = otp.provisioning_uri(secret, f"drop ({socket.gethostname()})")
-        return make_response({"enabled": True, "secret": secret, "uri": uri,
-                              "qr_svg": otp.qr_svg(uri)}, 200)
+        return make_response({"pending": True, "enabled": False, "secret": secret,
+                              "uri": uri, "qr_svg": otp.qr_svg(uri)}, 200)
+    if action == "confirm":
+        if otp.confirm_enroll(data.get("code", "")):
+            return make_response({"enabled": True, "connect_url": _otp_connect_url()}, 200)
+        return make_response({"enabled": False, "error": "bad_code"}, 200)
     return make_response({"error": "bad_action"}, 400)
+
+
+def _otp_connect_url() -> str:
+    """Absolute external URL of the dashboard (public tunnel + index path), shown
+    after enrollment so the owner has the link to open/share. '' when no tunnel."""
+    base = _external_base()
+    return (base + _dashboard_url()) if base else ""
 
 
 @app.route("/_share/<page_id>", methods=["GET", "POST"])
