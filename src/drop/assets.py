@@ -399,6 +399,8 @@ _OTP_CONTROL = """\
      pop=document.getElementById("ds-otp-pop");
  function enabled(){return root.getAttribute("data-on")==="1";}
  function paint(){root.classList.toggle("on",enabled());}
+ // esc() escapes text (< > &) but NOT quotes; only feed it trusted-local values
+ // (pyotp output, local tunnel config), never user input, in an attribute context.
  function esc(s){var d=document.createElement("div");d.textContent=(s==null?"":s);return d.innerHTML;}
  function post(action,extra){
   var body={action:action};

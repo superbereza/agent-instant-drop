@@ -62,11 +62,13 @@ def enable() -> str:
     try:
         fd = os.open(f, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     except FileExistsError:
+        cancel_enroll()
         return read_secret() or secret
     try:
         os.write(fd, (secret + "\n").encode("utf-8"))
     finally:
         os.close(fd)
+    cancel_enroll()  # an active secret voids any half-finished enrollment
     return secret
 
 
@@ -92,7 +94,12 @@ def begin_enroll() -> str:
     secret = pyotp.random_base32()
     f = _pending_file()
     f.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(f, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    # O_EXCL so two concurrent begins don't desync (the loser reuses the winner's
+    # pending secret), mirroring enable().
+    try:
+        fd = os.open(f, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        return read_pending() or secret
     try:
         os.write(fd, (secret + "\n").encode("utf-8"))
     finally:
@@ -104,6 +111,8 @@ def confirm_enroll(code: str) -> bool:
     """Verify `code` against the pending secret; on success promote it to the
     active secret (atomic rename) and clear the pending file. Returns success.
     A bad code leaves the pending enrollment in place so the owner can retry."""
+    if read_secret() is not None:
+        return False  # already enabled — never clobber the active secret
     pending = read_pending()
     if not pending or not verify(code, pending):
         return False
@@ -131,7 +140,10 @@ def verify(code: str, secret: str | None = None) -> bool:
     code = (code or "").replace(" ", "").strip()
     if not code:
         return False
-    return pyotp.TOTP(secret).verify(code, valid_window=1)
+    try:
+        return pyotp.TOTP(secret).verify(code, valid_window=1)
+    except Exception:
+        return False  # malformed/tampered secret → not valid, never raise
 
 
 def provisioning_uri(secret: str, label: str) -> str:

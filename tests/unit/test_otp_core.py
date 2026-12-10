@@ -62,6 +62,30 @@ def test_cancel_enroll_clears_pending(drop_home):
     assert not otp.is_enabled()
 
 
+def test_enable_clears_stale_pending(drop_home):
+    # The CLI --on path must not leave a pending behind that could later clobber
+    # the active secret via a stray confirm.
+    otp.begin_enroll()
+    assert otp.read_pending() is not None
+    otp.enable()
+    assert otp.read_pending() is None
+
+
+def test_confirm_enroll_refuses_when_already_enabled(drop_home):
+    # A valid code for a stale pending must NOT clobber an already-active secret.
+    active = otp.enable()
+    otp._pending_file().write_text(pyotp.random_base32() + "\n")  # stray pending
+    code = pyotp.TOTP(otp.read_pending()).now()
+    assert otp.confirm_enroll(code) is False
+    assert otp.read_secret() == active            # active untouched
+
+
+def test_confirm_enroll_garbage_pending_is_false(drop_home):
+    otp._pending_file().parent.mkdir(parents=True, exist_ok=True)
+    otp._pending_file().write_text("not-valid-base32!!!\n")
+    assert otp.confirm_enroll("123456") is False  # verify must not raise
+
+
 def test_enable_idempotent(drop_home):
     assert otp.enable() == otp.enable()
 
