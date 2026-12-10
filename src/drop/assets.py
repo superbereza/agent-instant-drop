@@ -50,6 +50,9 @@ _GALLERY_TEMPLATE = """\
  .thumb .thumb-img{{position:absolute;inset:0;width:100%;height:100%;border:0;
    object-fit:cover;object-position:top}}
  .thumb a.open{{position:absolute;inset:0;z-index:2}}
+ .thumb .app-tile{{position:absolute;inset:0;display:flex;align-items:center;
+   justify-content:center;font-size:1.1em;letter-spacing:.04em;
+   color:color-mix(in srgb, CanvasText 55%, transparent)}}
 </style>
 </head><body>
 <div class="dhd"><h1>drop</h1><div class="controls">{controls}</div></div>

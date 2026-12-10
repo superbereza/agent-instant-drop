@@ -608,6 +608,31 @@ def test_thumb_does_not_wait_on_busy_render(client, drop_home, tmp_path, monkeyp
     assert r.status_code == 404 and calls == []   # no thread parked behind chromium
 
 
+def test_gallery_app_card_links_out_not_to_p_route(client, drop_home, tmp_path):
+    # #19: an app is not served under /p/<id>/ (that 404s) — its card must link
+    # to the app's real URL (host:port here, no runtime tunnel) and must not
+    # embed a /p/<id>/ iframe or /_thumb (apps can't thumb).
+    storage.add_page(storage.Page(
+        page_id="appcard", source=tmp_path / "a", type="app", name="myapp", port=7799))
+    (Path(drop_home) / "gallery.on").write_text("on\n")
+    body = client.get("/?view=preview").get_data(as_text=True)
+    assert ":7799/" in body                       # links to the app's real port
+    assert "/p/appcard/" not in body              # not the static (404) route
+    assert "/_thumb/appcard" not in body          # no thumb for an app
+    assert "app-tile" in body                      # placeholder tile, not an iframe
+
+
+def test_app_url_prefers_tunnel(client, drop_home, tmp_path, monkeypatch):
+    from drop import runtime
+    storage.add_page(storage.Page(
+        page_id="apptun", source=tmp_path / "a", type="app", port=7799))
+    runtime.save_runtime(runtime.PageRuntime(
+        page_id="apptun", app_pid=1, tunnel_url="https://x.trycloudflare.com"))
+    with server.app.test_request_context("/"):
+        page = storage.get_page_exact("apptun")
+        assert server._page_url("apptun", page) == "https://x.trycloudflare.com"
+
+
 def test_gallery_uses_img_for_image_page(client, drop_home, tmp_path):
     img = tmp_path / "p.png"
     _write_png(img)

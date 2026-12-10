@@ -871,7 +871,10 @@ def cmd_start(args) -> int:
     # default and breaks the running unit/tunnel.
     port = (args.port or server_lifecycle.read_configured_port()
             or config.DEFAULT_SERVER_PORT)
-    host = args.host or utils.detect_ip()
+    # The server binds loopback (DROP_HOST or 127.0.0.1; see run_server) — it is
+    # reached via `tailscale serve`/a tunnel, not a LAN IP. Print the host it
+    # actually binds, not a guessed detect_ip() URL that nothing listens on.
+    host = args.host or os.environ.get("DROP_HOST") or "127.0.0.1"
     result = server_lifecycle.start_server(
         port=port, host=host, no_tunnel=getattr(args, 'no_tunnel', False),
     )

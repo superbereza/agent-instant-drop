@@ -195,3 +195,25 @@ def test_flush_does_not_hold_lock_during_disk_write(drop_home, monkeypatch):
     monkeypatch.setattr(unfurl, "_write_atomic", spy)
     unfurl.flush()
     assert seen.get("lock_free") is True
+
+
+# --- Security hardening #16: UA sanitization (terminal-injection safe) ---
+
+def test_sanitize_ua_strips_control_and_ansi():
+    hostile = "Mozilla/5.0\x1b[31mRED\x1b[0m\x00\x07\twith controls"
+    clean = unfurl.sanitize_ua(hostile)
+    assert "\x1b" not in clean and "\x00" not in clean and "\x07" not in clean
+    assert "\t" not in clean
+    assert clean == "Mozilla/5.0[31mRED[0mwith controls"
+
+
+def test_sanitize_ua_keeps_printable_and_spaces():
+    ua = "Mozilla/5.0 (X11; Linux) Gecko/20100101"
+    assert unfurl.sanitize_ua(ua) == ua
+
+
+def test_record_ua_stores_sanitized_key(drop_home):
+    unfurl.record_ua("evil\x1b[2JUA", True)
+    stored = set(unfurl.load_tally().keys())
+    assert all("\x1b" not in k for k in stored)
+    assert "evil[2JUA" in stored

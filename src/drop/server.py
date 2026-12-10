@@ -228,7 +228,23 @@ def _view_shell(page_id: str, raw_url: str, mime: str, title: str,
 
 
 def _page_url(pid: str, page) -> str:
+    # Apps are not served under /p/<id>/ (that route is static-only and would
+    # 404) — they run behind their own port/proxy or a tunnel. Link the card to
+    # the app's real URL: its tunnel URL, else the dashboard host at the app port.
+    if page.type == "app":
+        return _app_url(pid, page)
     return f"/p/{pid}/{page.name}/" if page.name else f"/p/{pid}/"
+
+
+def _app_url(pid: str, page) -> str:
+    """The reachable URL for a running app page: its tunnel URL if it has one,
+    else the dashboard's own host at the app's port (matches `drop list`)."""
+    from . import runtime, utils
+    rt = runtime.get_runtime(pid)
+    if rt.tunnel_url:
+        return rt.tunnel_url
+    host = request.host.rsplit(":", 1)[0] if request else utils.detect_ip()
+    return f"http://{host}:{page.port}/"
 
 
 def _share_trigger(pid: str) -> str:
@@ -325,7 +341,12 @@ def _render_gallery(pages, view: str, sort: str = "desc", extra_controls: str = 
             trigger = _card_ctls(pid, page.type == "static")
             iframe = (f'<iframe src="{html.escape(url)}" loading="lazy" '
                       'sandbox="allow-scripts allow-same-origin" scrolling="no" tabindex="-1"></iframe>')
-            if thumbs.thumbable_for_display(page):
+            if page.type == "app":
+                # An app runs on another port (cross-origin, often http) — it can
+                # neither be thumbed nor safely iframed from the https dashboard.
+                # Show a simple labelled tile that links out, not a broken frame.
+                media = '<div class="app-tile" aria-hidden="true">app ↗</div>'
+            elif thumbs.thumbable_for_display(page):
                 # Static thumbnail; if the render later fails (404 on /_thumb)
                 # onerror swaps in the live iframe so no broken image shows.
                 media = (f'<img class="thumb-img" src="/_thumb/{html.escape(pid)}" '

@@ -184,3 +184,18 @@ def test_cmd_start_explicit_port_wins(drop_home, monkeypatch):
                         lambda **kw: seen.update(kw) or SimpleNamespace(error=None, url="http://x/"))
     assert cli.cmd_start(SimpleNamespace(name=None, port=9191, host=None, no_tunnel=True)) == 0
     assert seen["port"] == 9191
+
+
+def test_cmd_start_prints_real_bound_host_not_detect_ip(drop_home, monkeypatch, capsys):
+    # #24: the server binds loopback; `drop start` must print 127.0.0.1, not a
+    # guessed detect_ip() LAN address that nothing listens on.
+    monkeypatch.delenv("DROP_HOST", raising=False)
+    monkeypatch.setattr(cli.utils, "detect_ip", lambda *a, **k: "192.168.1.50")
+    seen = {}
+    monkeypatch.setattr(cli.server_lifecycle, "start_server",
+                        lambda **kw: seen.update(kw)
+                        or SimpleNamespace(error=None, url=f"http://{kw['host']}:{kw['port']}/"))
+    assert cli.cmd_start(SimpleNamespace(name=None, port=8090, host=None, no_tunnel=True)) == 0
+    assert seen["host"] == "127.0.0.1"
+    assert "127.0.0.1:8090" in capsys.readouterr().out
+    assert "192.168.1.50" not in seen["host"]
