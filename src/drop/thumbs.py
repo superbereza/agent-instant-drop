@@ -51,17 +51,22 @@ def find_browser() -> str | None:
                 found = p
                 break
     if not found:
-        cache = Path.home() / ".cache" / "ms-playwright"
-        if cache.is_dir():
-            # Match both Playwright layouts: full chromium
-            # (chromium-N/chrome-linux/chrome) and the headless shell
-            # (chromium_headless_shell-N/chrome-headless-shell-linux64/
-            # chrome-headless-shell) that drop-install-browser installs.
-            names = ("chrome-headless-shell", "headless_shell", "chrome", "chromium")
+        # Match both Playwright layouts: full chromium
+        # (chromium-N/chrome-linux/chrome) and the headless shell
+        # (chromium_headless_shell-N/chrome-headless-shell-linux64/
+        # chrome-headless-shell) that drop-install-browser installs. Prefer the
+        # drop-owned ~/.drop/ms-playwright (durable: disk-cleanup wipes
+        # ~/.cache/ms-playwright) over the Playwright default cache.
+        names = ("chrome-headless-shell", "headless_shell", "chrome", "chromium")
+        for cache in (_drop_home() / "ms-playwright",
+                      Path.home() / ".cache" / "ms-playwright"):
+            if not cache.is_dir():
+                continue
             hits = sorted(h for h in cache.rglob("*")
                           if h.name in names and h.is_file() and os.access(h, os.X_OK))
             if hits:
                 found = str(hits[-1])
+                break
     if found:
         # Cache positive hits only: a negative result must be re-checked so a
         # browser installed after the server started is picked up without a
@@ -84,6 +89,13 @@ def can_thumb(page) -> bool:
     if _is_doc_file(page):
         return True
     return find_browser() is not None
+
+
+def thumbable_for_display(page) -> bool:
+    """Whether the gallery should show a static thumb for this page: either one can
+    be rendered now, or one is already cached on disk (survives a vanished browser —
+    disk-cleanup wipes the Playwright cache, but ~/.drop/thumbs stays)."""
+    return can_thumb(page) or thumb_path(page.page_id).exists()
 
 
 def _source_mtime(page) -> float:

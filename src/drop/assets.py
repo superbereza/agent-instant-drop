@@ -359,13 +359,13 @@ _SHARE_ASSET = (_SHARE_ASSET
 
 _OTP_CONTROL = """\
 <style>
- .ds-otpc{position:fixed;left:12px;bottom:12px;z-index:50;font-family:system-ui}
+ .ds-otpc{position:relative;display:inline-flex;font-family:system-ui}
  .ds-otpc .tgl{font:inherit;font-size:12.5px;cursor:pointer;display:inline-flex;gap:7px;align-items:center;
-   padding:7px 12px;border-radius:999px;background:Canvas;color:CanvasText;
-   border:0.5px solid color-mix(in srgb, CanvasText 22%, transparent);box-shadow:0 1px 5px rgba(0,0,0,.08)}
+   padding:4px 12px;border-radius:999px;background:Canvas;color:CanvasText;
+   border:0.5px solid color-mix(in srgb, CanvasText 22%, transparent)}
  .ds-otpc .dot{width:8px;height:8px;border-radius:50%;background:color-mix(in srgb, CanvasText 30%, transparent)}
  .ds-otpc.on .dot{background:#1ca45c}
- .ds-otpc .pop{position:absolute;left:0;bottom:44px;width:300px;max-width:80vw;padding:16px;border-radius:12px;
+ .ds-otpc .pop{position:absolute;right:0;top:36px;z-index:60;width:300px;max-width:80vw;padding:16px;border-radius:12px;
    background:Canvas;color:CanvasText;border:0.5px solid color-mix(in srgb, CanvasText 18%, transparent);
    box-shadow:0 12px 34px rgba(0,0,0,.22);text-align:center}
  .ds-otpc .pop[hidden]{display:none}
