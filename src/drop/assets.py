@@ -378,8 +378,17 @@ _OTP_CONTROL = """\
  .ds-otpc .pop .off{margin-top:14px;font:inherit;font-size:12.5px;cursor:pointer;color:#d6362c;
    background:none;border:0;padding:4px}
  .ds-otpc .hint{font-size:12px;color:color-mix(in srgb, CanvasText 55%, transparent);margin:0 0 6px}
+ .ds-otpc .pop .code-in{display:block;width:100%;margin:12px 0 0;padding:9px 11px;font:inherit;
+   font-size:15px;letter-spacing:.18em;text-align:center;border-radius:8px;background:Canvas;color:CanvasText;
+   border:0.5px solid color-mix(in srgb, CanvasText 28%, transparent)}
+ .ds-otpc .pop .confirm{margin-top:10px;width:100%;font:inherit;font-size:13px;cursor:pointer;
+   padding:8px;border-radius:8px;border:0;background:#1ca45c;color:#fff}
+ .ds-otpc .pop .err{color:#d6362c;font-size:12px;margin-top:8px}
+ .ds-otpc .pop .err[hidden]{display:none}
+ .ds-otpc .pop .link{display:block;font:12px ui-monospace,Menlo,monospace;word-break:break-all;text-align:left;
+   color:CanvasText;background:color-mix(in srgb, CanvasText 6%, transparent);padding:7px 9px;border-radius:7px}
 </style>
-<div class="ds-otpc" id="ds-otpc" data-on="__ON__">
+<div class="ds-otpc" id="ds-otpc" data-on="__ON__" data-connect="__CONNECT__">
  <button class="tgl" id="ds-otp-tgl"><span class="dot"></span> External access (OTP)</button>
  <div class="pop" id="ds-otp-pop" hidden></div>
 </div>
@@ -390,25 +399,55 @@ _OTP_CONTROL = """\
      pop=document.getElementById("ds-otp-pop");
  function enabled(){return root.getAttribute("data-on")==="1";}
  function paint(){root.classList.toggle("on",enabled());}
- function post(action){
+ // esc() escapes text (< > &) but NOT quotes; only feed it trusted-local values
+ // (pyotp output, local tunnel config), never user input, in an attribute context.
+ function esc(s){var d=document.createElement("div");d.textContent=(s==null?"":s);return d.innerHTML;}
+ function post(action,extra){
+  var body={action:action};
+  if(extra){for(var k in extra){body[k]=extra[k];}}
   return fetch("/_index-otp",{method:"POST",headers:{"Content-Type":"application/json"},
-    body:JSON.stringify({action:action})}).then(function(r){return r.json();});
+    body:JSON.stringify(body)}).then(function(r){return r.json();});
  }
- function showOn(info){
-  root.setAttribute("data-on","1");paint();
-  pop.innerHTML='<p class="hint">Scan in 1Password / Google Authenticator, or paste the string.</p>'+
-   '<div class="qr">'+info.qr_svg+'</div>'+
-   '<div class="lbl">otpauth</div><code>'+info.uri+'</code>'+
-   '<div class="lbl">secret</div><code>'+info.secret+'</code>'+
-   '<button class="off" id="ds-otp-off">Disable external access</button>';
+ function showEnabled(){
+  var url=root.getAttribute("data-connect")||"";
+  var top=url
+   ? '<div class="lbl">Open externally</div><a class="link" href="'+esc(url)+'" target="_blank" rel="noopener">'+esc(url)+'</a>'
+   : '<p class="hint">External access is on. Open your tunnel dashboard URL and enter a 6-digit code.</p>';
+  pop.innerHTML=top+'<button class="off" id="ds-otp-off">Disable external access</button>';
   pop.hidden=false;
   document.getElementById("ds-otp-off").onclick=function(){
    post("off").then(function(){root.setAttribute("data-on","");paint();pop.hidden=true;});
   };
  }
+ function showEnroll(info){
+  pop.innerHTML='<p class="hint">Scan in 1Password / Google Authenticator, then enter a code to turn it on.</p>'+
+   '<div class="qr">'+info.qr_svg+'</div>'+
+   '<div class="lbl">otpauth</div><code>'+esc(info.uri)+'</code>'+
+   '<div class="lbl">secret</div><code>'+esc(info.secret)+'</code>'+
+   '<input class="code-in" id="ds-otp-code" inputmode="numeric" autocomplete="one-time-code" placeholder="6-digit code">'+
+   '<div class="err" id="ds-otp-err" hidden>Invalid code — try again.</div>'+
+   '<button class="confirm" id="ds-otp-confirm">Turn on</button>';
+  pop.hidden=false;
+  var inp=document.getElementById("ds-otp-code");
+  function submit(){
+   post("confirm",{code:inp.value}).then(function(r){
+    if(r.enabled){
+     root.setAttribute("data-on","1");
+     if(r.connect_url){root.setAttribute("data-connect",r.connect_url);}
+     paint();showEnabled();
+    }else{
+     document.getElementById("ds-otp-err").hidden=false;inp.focus();inp.select();
+    }
+   });
+  }
+  document.getElementById("ds-otp-confirm").onclick=submit;
+  inp.addEventListener("keydown",function(e){if(e.key==="Enter"){submit();}});
+  inp.focus();
+ }
  tgl.onclick=function(){
   if(!pop.hidden){pop.hidden=true;return;}
-  post("on").then(showOn);
+  if(enabled()){showEnabled();}
+  else{post("begin").then(showEnroll);}
  };
  document.addEventListener("click",function(e){
   if(!root.contains(e.target))pop.hidden=true;
