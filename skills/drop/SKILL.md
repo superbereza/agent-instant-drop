@@ -143,8 +143,10 @@ your tailnet); `--clear` returns to free tailnet enumeration.
 - **Markdown rendering** — a published `.md` / `.markdown` page is served as a **rendered,
   themed HTML page** (light/dark, like everything else) — no need to rewrite it as HTML.
   Headings, fenced code, tables, blockquotes, images all render; the `← drop` bar is injected
-  as usual. The **Download** icon still gives the **raw** `.md` file. (Single-file `.md` pages
-  resolve only absolute image URLs; publish a folder for local images.)
+  as usual. A ` ```mermaid ` fenced block renders as a **diagram** (flowcharts, sequence,
+  class, state, ER, gantt, … — mermaid.js loads from a CDN only on pages that have one, so the
+  viewer needs internet). The **Download** icon still gives the **raw** `.md` file. (Single-file
+  `.md` pages resolve only absolute image URLs; publish a folder for local images.)
 - **PDF viewing** — a published `.pdf` page opens in the **browser's native PDF viewer**:
   it's streamed directly (via HTTP Range requests, so the first page shows fast and large
   PDFs don't block), and the native viewer carries its own download/print controls. Grab the

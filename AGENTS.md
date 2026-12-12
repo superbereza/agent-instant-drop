@@ -51,6 +51,7 @@ drop index-otp --on                     # enrol a master TOTP: show QR + otpauth
 # On a dashboard card/row, Delete is its own trash icon (two-click confirm);
 # Download lives in the ⋯ menu. On a served page the pills give back + ↓ + Share.
 # Markdown: a .md/.markdown page renders as a themed HTML page automatically
+# (```mermaid fenced blocks render as diagrams — flowcharts, sequence, etc.)
 # (no HTML rewrite); Download still gives the raw .md.
 # PDF/image/other: wrapped in a thin HTML shell with the pills (PDF → native
 # viewer in an <iframe> via ?raw=1, Range-preserved, fast). Download (↓ pill /

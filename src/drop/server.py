@@ -15,6 +15,7 @@ import html
 import io
 import mimetypes
 import os
+import re
 import threading
 import time
 import zipfile
@@ -210,9 +211,44 @@ def _dashboard_url() -> str:
 # ---- Rendering helpers (templates live in assets.py) ----
 
 
+_MERMAID_FENCE_RE = re.compile(
+    r'<pre><code class="language-mermaid">(.*?)</code></pre>', re.DOTALL)
+
+# Loaded only on pages that actually contain a diagram. mermaid.js reads the
+# element's textContent, so the entity-escaped source the markdown renderer
+# produced decodes back to the real diagram in the browser. securityLevel
+# 'strict' (the default) keeps labels/click-handlers inert on shared pages.
+_MERMAID_ASSETS = """\
+<style>.md pre.mermaid{background:none;padding:0;text-align:center}</style>
+<script type="module">
+import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs';
+const dark = matchMedia('(prefers-color-scheme: dark)').matches;
+mermaid.initialize({startOnLoad:false, securityLevel:'strict', theme:dark?'dark':'default'});
+mermaid.run({querySelector:'pre.mermaid'});
+</script>
+"""
+
+
+def _mermaidize(body: str) -> tuple[str, bool]:
+    """Rehome ```mermaid fenced blocks onto `<pre class="mermaid">` (the selector
+    mermaid.js renders), leaving every other code fence alone. Returns the new
+    body and whether any mermaid block was found."""
+    found = False
+
+    def repl(m: "re.Match[str]") -> str:
+        nonlocal found
+        found = True
+        return '<pre class="mermaid">' + m.group(1) + "</pre>"
+
+    return _MERMAID_FENCE_RE.sub(repl, body), found
+
+
 def _markdown_page(text: str, title: str) -> str:
     """Render markdown `text` into a themed (light/dark, system-color) HTML doc."""
     body = markdown.markdown(text, extensions=["extra", "sane_lists"])
+    body, has_mermaid = _mermaidize(body)
+    if has_mermaid:
+        body += "\n" + _MERMAID_ASSETS
     return _MD_TEMPLATE.format(title=html.escape(title), body=body)
 
 
